@@ -1,5 +1,23 @@
 <p align="center">
+  <img src="assets/logo.svg" alt="anime-taste — 根据口味自动推荐动漫的 AI 推荐器" width="600">
+</p>
+
+<p align="center">
   <a href="README.md">English</a> · <strong>中文</strong>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-7C3AED.svg"></a>
+  <img alt="Python 3.8+" src="https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white">
+  <img alt="目录 2273 部动漫" src="https://img.shields.io/badge/%E7%9B%AE%E5%BD%95-2%2C273%20%E9%83%A8%E5%8A%A8%E6%BC%AB-EC4899">
+  <a href="https://github.com/Fanxiaoyao66/quark-tracker"><img alt="姊妹项目 quark-tracker" src="https://img.shields.io/badge/%E5%A7%8A%E5%A6%B9%E9%A1%B9%E7%9B%AE-quark--tracker-A78BFA"></a>
+</p>
+
+<p align="center">
+  <sub>
+  <b>关键词</b>：动漫推荐 · 追番推荐 · AI 推荐动漫 · 口味画像 · 智能追番 · 番剧推荐 · anime recommender ·
+  Jellyfin · AniList · TMDB · Bangumi · Infuse · 夸克网盘 · 私有部署 · AI Agent · LLM · Claude / OpenClaw 技能
+  </sub>
 </p>
 
 # anime-taste（动漫口味推荐）

@@ -1,0 +1,27 @@
+<svg width="760" height="200" viewBox="0 0 760 200" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="anime-taste — AI-driven anime recommender">
+  <defs>
+    <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7C3AED"/>
+      <stop offset="1" stop-color="#EC4899"/>
+    </linearGradient>
+    <linearGradient id="g2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8B5CF6"/>
+      <stop offset="0.55" stop-color="#D946EF"/>
+      <stop offset="1" stop-color="#F472B6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- emblem: AI sparkle on a gradient tile -->
+  <g transform="translate(40,36)">
+    <rect width="128" height="128" rx="30" fill="url(#g1)"/>
+    <path d="M64 24 C68 54 74 60 104 64 C74 68 68 74 64 104 C60 74 54 68 24 64 C54 60 60 54 64 24 Z" fill="#ffffff"/>
+    <path d="M102 17 C102.9 23.75 104.25 25.1 111 26 C104.25 26.9 102.9 28.25 102 35 C101.1 28.25 99.75 26.9 93 26 C99.75 25.1 101.1 23.75 102 17 Z" fill="#ffffff" opacity="0.92"/>
+    <path d="M26 96 C26.6 100.5 27.5 101.4 32 102 C27.5 102.6 26.6 103.5 26 108 C25.4 103.5 24.5 102.6 20 102 C24.5 101.4 25.4 100.5 26 96 Z" fill="#ffffff" opacity="0.8"/>
+  </g>
+
+  <!-- wordmark + tagline -->
+  <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <text x="198" y="102" font-size="60" font-weight="800" letter-spacing="-1.5" fill="url(#g2)">anime-taste</text>
+    <text x="201" y="138" font-size="19" font-weight="500" letter-spacing="0.2" fill="#94A3B8">AI-driven anime recommender · learns your taste</text>
+  </g>
+</svg>

@@ -1,5 +1,23 @@
 <p align="center">
+  <img src="assets/logo.svg" alt="anime-taste — AI-driven anime recommender that learns your taste" width="600">
+</p>
+
+<p align="center">
   <strong>English</strong> · <a href="README.zh-CN.md">中文</a>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-7C3AED.svg"></a>
+  <img alt="Python 3.8+" src="https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white">
+  <img alt="catalog: 2,273 anime" src="https://img.shields.io/badge/catalog-2%2C273%20anime-EC4899">
+  <a href="https://github.com/Fanxiaoyao66/quark-tracker"><img alt="companion: quark-tracker" src="https://img.shields.io/badge/companion-quark--tracker-A78BFA"></a>
+</p>
+
+<p align="center">
+  <sub>
+  <b>Keywords</b>: anime recommender · AI anime recommendation · taste profile · 动漫推荐 · 追番推荐 · AI 推荐动漫 · 口味画像 ·
+  Jellyfin · AniList · TMDB · Bangumi · Infuse · 夸克网盘 / Quark · self-hosted · AI agent · LLM · Claude / OpenClaw skill · anime watchlist
+  </sub>
 </p>
 
 # anime-taste
