@@ -1,0 +1,9 @@
+{
+ "_comment": "Hand-written taste source for when you don't use Jellyfin. Minimum fields per show: name + played (true=finished) or pct (0-100 in-progress). The pipeline matches these names to your enriched catalog to read their tags.",
+ "series": [
+  {"name": "Sword Art Online", "played": true, "pct": 100, "unplayed": 0, "total": 25, "tmdb": "45782"},
+  {"name": "Kaguya-sama Love Is War", "played": true, "pct": 100, "unplayed": 0, "total": 12, "tmdb": "83121"},
+  {"name": "Re:Zero", "played": false, "pct": 60, "unplayed": 10, "total": 25, "tmdb": "65942"}
+ ],
+ "movies": []
+}

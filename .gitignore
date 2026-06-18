@@ -1,0 +1,30 @@
+# Personal config & taste model (hold credentials + private preferences)
+/config.json
+/taste_profile.json
+/notify.sh
+
+# All real data lives in /data and at the repo root: catalogs (with share links),
+# watch history, enriched DBs, state, recommendations. Anchored to root so the
+# tracked samples under examples/ are unaffected.
+/data/
+/catalog*.json
+/catalog*.csv
+/watched*.json
+/recommendations.json
+
+# Source catalogs are private (any Word export, anywhere)
+*.docx
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# OS / editor / scratch
+.DS_Store
+Thumbs.db
+*.bak
+*.bak.*
+*.tmp
+_out_*.json
+config.test.json

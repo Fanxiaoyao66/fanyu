@@ -1,0 +1,64 @@
+{
+  "_comment": "Copy to config.json and fill in. config.json is git-ignored. All paths are relative to the repo root unless absolute.",
+
+  "taste_source": {
+    "_comment": "Where your watch history comes from. 'jellyfin' pulls it live; 'file' reads a hand-written watched.json (see examples/watched.sample.json).",
+    "type": "jellyfin",
+    "jellyfin": {
+      "url": "http://127.0.0.1:8096",
+      "user": "CHANGE_ME",
+      "password": "CHANGE_ME",
+      "tv_library_types": ["tvshows"],
+      "movie_library_types": ["movies"]
+    }
+  },
+
+  "tmdb": {
+    "_comment": "Free key from https://www.themoviedb.org/settings/api . Used to match catalog titles to canonical metadata + the Japanese original name (the key to AniList).",
+    "api_key": "CHANGE_ME",
+    "language": "zh-CN",
+    "workers": 12
+  },
+
+  "anilist": {
+    "_comment": "No key needed. Fine-grained anime tags come from here, keyed by the Japanese original name.",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    "tag_rank_min": 50,
+    "batch": 12,
+    "throttle_seconds": 0.8
+  },
+
+  "notify": {
+    "_comment": "How recommendations are delivered. 'none' = print to stdout. 'command' = run an external script with {message}/{image} substituted (image is a local file path; pass-through to e.g. a WeChat/Telegram/Bark sender). 'webhook' = POST {\"text\": message} as JSON (ServerChan/Bark/etc., text only).",
+    "type": "none",
+    "command": ["./notify.sh", "{message}", "{image}"],
+    "webhook_url": ""
+  },
+
+  "render": {
+    "_comment": "Poster grid is optional (needs Pillow). Leave font empty to use the default; point it at a CJK-capable .ttf for non-Latin titles in the numbered grid.",
+    "poster_grid": true,
+    "font": ""
+  },
+
+  "weekly": {
+    "_comment": "Defaults for `anime_taste.py weekly` / `recommend`.",
+    "count": 6,
+    "per_cluster": 2,
+    "min_score": 63,
+    "repush_days": 30,
+    "similar_n": 3,
+    "skip_sequels": true
+  },
+
+  "paths": {
+    "catalog_source": "data/catalog.docx",
+    "catalog": "data/catalog.json",
+    "catalog_tmdb": "data/catalog_tmdb.json",
+    "catalog_enriched": "data/catalog_enriched.json",
+    "watched": "data/watched.json",
+    "taste_profile": "taste_profile.json",
+    "recommendations": "data/recommendations.json",
+    "state": "data/state.json"
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "_comment": "YOUR personal taste model. This is the heart of the recommender. You normally DON'T hand-write this -- the AI agent builds it from your watch history (see skills/anime-taste/SKILL.md, step 'Build the taste profile'). Copy to taste_profile.json (git-ignored). Tag/genre names are AniList tags & genres (English). The example below is a neutral, generic 'mainstream anime fan' profile -- replace it with your own.",
+
+  "clusters": {
+    "_comment": "Group your taste into 2-4 clusters. For each cluster, list AniList tags -> weight. An item's per-cluster sum measures how well it fits that cluster; ALL clusters' sums add into the total score; the highest-contributing cluster becomes the item's bucket (used for the 'pick N per cluster' weekly mix and for emoji/label in messages).",
+    "action": {
+      "label": "Action / Adventure",
+      "emoji": "⚔️",
+      "tags": {"Battle": 2, "Super Power": 1.5, "Shounen": 1, "Martial Arts": 1.2, "Adventure": 1, "Magic": 1, "Swordplay": 1}
+    },
+    "isekai": {
+      "label": "Isekai / Fantasy",
+      "emoji": "🗡️",
+      "tags": {"Isekai": 2.5, "Reincarnation": 2, "Fantasy": 1, "Overpowered Main Characters": 1.5, "Dungeon": 1, "Level System": 1, "Magic": 1}
+    },
+    "romance": {
+      "label": "Romance / Slice of Life",
+      "emoji": "💗",
+      "tags": {"Romance": 2.5, "School": 1.2, "Slice of Life": 1.2, "Coming of Age": 1, "Iyashikei": 1, "Comedy": 0.8, "Childhood Friend": 1}
+    }
+  },
+
+  "global_tags": {
+    "_comment": "Cross-cutting preferences applied to every item regardless of cluster. Positive = you like, negative = you avoid. Good place for protagonist gender, ensemble vs single lead, etc.",
+    "Male Protagonist": 0.5,
+    "Ensemble Cast": 0.3
+  },
+
+  "negative_tags": {
+    "_comment": "Hard dislikes. These pull scores DOWN strongly so flagged shows rarely surface.",
+    "Tragedy": -2, "Gore": -2, "Body Horror": -2.5, "Horror": -2.5, "Death Game": -1.5,
+    "Boys' Love": -3, "Yuri": -1.5, "Sports": -1.5
+  },
+
+  "genre_weights": {
+    "_comment": "Weights on TMDB/AniList GENRES (coarser than tags). Light touch -- tags do most of the work.",
+    "Romance": 1.5, "Comedy": 1, "Fantasy": 1, "Adventure": 0.5, "Supernatural": 0.5,
+    "Horror": -2, "Sports": -1.5, "Thriller": -1
+  },
+
+  "quality_gate": [
+    [82, 3.0], [76, 1.5], [70, 0.0], [64, -1.5], [0, -3.5]
+  ],
+  "_quality_comment": "List of [min_score(0-100), bonus]. An item's quality score (AniList averageScore, else TMDB vote*10) maps to the first matching bonus. Rewards acclaimed shows, punishes poorly-rated ones.",
+
+  "year_penalty": [
+    [2005, -2.0], [2012, -0.5]
+  ],
+  "_year_comment": "List of [year, penalty]. Items older than the FIRST matching year get that penalty. Drop this (set []) if you don't care about release year.",
+
+  "extra_watched": [],
+  "_extra_watched_comment": "Titles you've watched/liked that aren't in your library yet (so they're excluded from recommendations and can seed similarity). Free-text names; matched fuzzily.",
+
+  "genre_synonyms": {
+    "_comment": "For on-demand 'recommend me some <X> anime'. Maps free-text genre words (any language) -> AniList tags/genres used to filter & rank. Add your own language's words.",
+    "isekai": ["Isekai", "Reincarnation"], "异世界": ["Isekai", "Reincarnation"],
+    "romance": ["Romance"], "恋爱": ["Romance"],
+    "action": ["Battle", "Action"], "热血": ["Action", "Shounen"],
+    "mecha": ["Mecha"], "机战": ["Mecha"],
+    "school": ["School"], "校园": ["School"],
+    "healing": ["Iyashikei", "Slice of Life"], "治愈": ["Iyashikei", "Slice of Life"],
+    "comedy": ["Comedy"], "搞笑": ["Comedy"],
+    "sci-fi": ["Sci-Fi"], "科幻": ["Sci-Fi"],
+    "fantasy": ["Fantasy"], "奇幻": ["Fantasy"],
+    "harem": ["Harem"], "后宫": ["Harem"],
+    "mystery": ["Mystery"], "推理": ["Mystery"],
+    "sports": ["Sports"], "运动": ["Sports"]
+  }
+}
