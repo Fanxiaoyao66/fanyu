@@ -40,12 +40,17 @@ your taste model (YOU build this) ───────────────�
 
 ## First-time setup (once)
 
-1. `cp config.example.json config.json` and fill in: TMDB key (free, required for
-   enrichment), the taste source (Jellyfin URL+login, or `type:"file"` + a hand-written
-   `watched.json`), and how to deliver picks (`notify`).
-2. Put the user's catalog at `paths.catalog_source` (a Word/CSV/JSON list of
+> **A ready catalog already ships** at `catalog/catalog_enriched.json` (2,273 anime with
+> Quark links, already tagged), and `config.json` defaults point at it. If the user is fine
+> using it, **skip steps 2–3** and go straight to building the taste profile — recommend
+> works immediately. Do steps 2–3 only when the user brings their own catalog.
+
+1. `cp config.example.json config.json` and fill in: TMDB key (free, required only if you
+   re-enrich your own catalog), the taste source (Jellyfin URL+login, or `type:"file"` + a
+   hand-written `watched.json`), and how to deliver picks (`notify`).
+2. *(own catalog only)* Put it at `paths.catalog_source` (a Word/CSV/JSON list of
    `name + share-link`). Run `python3 src/parse_catalog.py` → `catalog.json`.
-3. Enrich (this is the slow part, do it once and on catalog updates):
+3. *(own catalog only)* Enrich (the slow part; do it once and on catalog updates):
    - `python3 src/enrich_tmdb.py` — **must run where api.themoviedb.org is reachable**
      (in mainland China, run on the NAS/VPS, not a home connection).
    - `python3 src/enrich_anilist.py` — runs anywhere; no key.

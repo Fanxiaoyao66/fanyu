@@ -52,12 +52,13 @@
   },
 
   "paths": {
-    "catalog_source": "data/catalog.docx",
-    "catalog": "data/catalog.json",
-    "catalog_tmdb": "data/catalog_tmdb.json",
-    "catalog_enriched": "data/catalog_enriched.json",
+    "_comment": "Defaults point at the BUNDLED catalog (catalog/, 2273 anime with Quark links, already enriched) and the neutral example profile, so `python3 src/recommend.py` works right after cloning. To use your OWN catalog, set catalog_source and re-run the pipeline (it overwrites catalog/). To personalize, copy taste_profile.example.json -> taste_profile.json, have the AI tune it, and point taste_profile here.",
+    "catalog_source": "catalog/source.docx",
+    "catalog": "catalog/catalog.json",
+    "catalog_tmdb": "catalog/catalog_tmdb.json",
+    "catalog_enriched": "catalog/catalog_enriched.json",
     "watched": "data/watched.json",
-    "taste_profile": "taste_profile.json",
+    "taste_profile": "taste_profile.example.json",
     "recommendations": "data/recommendations.json",
     "state": "data/state.json"
   }

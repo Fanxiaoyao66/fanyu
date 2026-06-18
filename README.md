@@ -22,6 +22,11 @@ your taste model  (an AI builds this from your history) ────────
                                           → WeChat / Telegram / Bark / webhook / stdout
 ```
 
+> **🎁 Batteries included.** This repo ships a ready-to-use catalog of **2,273 anime**
+> (Chinese title + Quark 网盘 share link), already matched to TMDB and tagged with AniList
+> genres/tags/scores — so `python3 src/recommend.py` returns real recommendations the moment
+> you clone, no catalog-building required. See [Bundled catalog](#bundled-catalog).
+
 ## What it can do
 
 - **Builds a taste model _of you_, not a genre average.** An AI agent runs `taste-data`,
@@ -44,6 +49,48 @@ your taste model  (an AI builds this from your history) ────────
 - **Packaged as an AI skill** — `skills/anime-taste/SKILL.md` tells an agent
   (Claude Code, OpenClaw, Cursor, …) exactly how to drive the whole thing.
 
+## Bundled catalog
+
+`catalog/catalog.json` is a catalog of **2,273 anime**, each a Chinese title + a
+**Quark (夸克网盘) share link**; `catalog/catalog_enriched.json` is that same list already
+matched to TMDB and tagged with AniList genres/tags/scores. `config.json`'s defaults point
+at it, so you can recommend immediately:
+
+```bash
+python3 src/recommend.py        # ranks all 2,273 against the example taste profile, no setup
+```
+
+**Source & credit.** The raw title→link list is parsed from a community-shared collection
+doc on WPS/kdocs: **<https://www.kdocs.cn/l/cnOBXUamMBJJ>** (compiled and maintained by its
+original author — all credit for assembling the collection is theirs; this project only
+parsed the table). The Quark links point to third-party网盘 shares whose availability this
+project does not control. If you maintain that doc and want it re-credited or removed, open
+an issue. To use your **own** collection instead, drop a `.docx`/`.csv`/`.json` of
+`name + link` in and re-run the pipeline (it regenerates `catalog/`).
+
+## How every title got tagged
+
+Recommendations are only as good as each show's tags, so getting **all 2,273 titles**
+tagged took three escalating methods. The provenance of each entry is recorded in its
+`al_source` field:
+
+1. **TMDB match** (~1,400 titles, the base pass) — each Chinese title is searched on TMDB
+   (zh-CN) for canonical metadata, a rating, the year, a poster, and — crucially — the
+   **Japanese original name**, the key the next step depends on.
+2. **AniList by original name** (+681) — that Japanese name is looked up on AniList, which
+   has the most fine-grained anime tags anywhere (Isekai, Iyashikei, Overpowered MC, Time
+   Manipulation…). A first pass plus a cleaned-name re-pass (`anilist_refill`) covered most
+   of the long tail. AniList search by *Chinese* name basically fails — which is the whole
+   reason for the TMDB → original-name hop.
+3. **LLM + web research** (+192) — the stubborn remainder (brand-new 2025–26 shows not yet
+   on AniList, messy sequel/alias names, Chinese-original donghua) were classified by an AI
+   reading MAL / AniList / Bangumi / Wikipedia / Moegirl and emitting the same
+   `al_genres` / `al_tags` / `al_score` shape (`al_source: llm_web_*`).
+
+Result: **100% of the 2,273 are tagged** (2,262 with fine AniList-style tags), so every one
+is rankable by your taste. Re-running the pipeline on your own catalog reproduces steps 1–2
+automatically; step 3 is where an AI agent earns its keep.
+
 ## Why
 
 Generic recommenders push the popular thing, or the average-of-a-genre thing. They don't
@@ -62,10 +109,12 @@ You need the three things the pipeline joins together:
    watched/in-progress status via the API), **or** a hand-written `watched.json`
    (see `examples/watched.sample.json`; minimum is `name` + `played`/`pct` per show).
    Infuse/Plex users can export to the simple `watched.json` form.
-2. **A catalog of anime to recommend from** — a list of `name + link`, where `link` is
-   whatever your downloader consumes (a Quark/网盘 share link, a magnet, an id…). Supply
-   it as a Word table exported from an online sheet (`.docx`), a `.csv` (`name,link`), or
-   a `.json`. anime-taste treats the link as opaque and just carries it through.
+2. **A catalog of anime to recommend from** — *optional: a 2,273-anime catalog already
+   ships (see [Bundled catalog](#bundled-catalog))*. To use your own: a list of
+   `name + link`, where `link` is whatever your downloader consumes (a Quark/网盘 share
+   link, a magnet, an id…), supplied as a Word table exported from an online sheet
+   (`.docx`), a `.csv` (`name,link`), or a `.json`. anime-taste treats the link as opaque
+   and just carries it through.
 3. **A free [TMDB API key](https://www.themoviedb.org/settings/api)** — used to resolve
    each title to canonical metadata and its **Japanese original name**, which is the key
    to AniList's tags. (AniList itself needs no key.)
@@ -90,14 +139,15 @@ and write `taste_profile.json` yourself, but the agent is the point.
 ```bash
 git clone https://github.com/Fanxiaoyao66/anime-taste.git
 cd anime-taste
-cp config.example.json config.json        # then edit: TMDB key, taste source, delivery
-pip install Pillow                        # optional (poster grid)
+python3 src/recommend.py                  # works immediately on the bundled 2,273-anime catalog
 ```
 
-Then either let an AI agent take over (recommended) or run the pipeline yourself:
+To make it yours: `cp config.example.json config.json`, fill in your TMDB key / taste source
+/ delivery, optionally `pip install Pillow` (poster grid), then either let an AI agent take
+over (recommended — see the skill) or run the pipeline yourself:
 
 ```bash
-# 1) ingest your catalog (path set in config.json -> paths.catalog_source)
+# 1) (only if using your OWN catalog) ingest it -> catalog/  (path: paths.catalog_source)
 python3 src/parse_catalog.py
 
 # 2) enrich  (run enrich_tmdb where TMDB is reachable, e.g. your NAS)

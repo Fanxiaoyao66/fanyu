@@ -21,6 +21,10 @@ anime-taste 读取你的观看历史（比如 Jellyfin），给每部番补上
                                        → 微信 / Telegram / Bark / webhook / 终端
 ```
 
+> **🎁 开箱即用。** 本仓库自带一份现成目录：**2273 部动漫**（中文名 + 夸克网盘分享链），且已
+> 匹配 TMDB、打好 AniList 类型/标签/评分——所以 clone 下来直接 `python3 src/recommend.py`
+> 就能出真实推荐，不用自己建目录。见 [内置目录](#内置目录)。
+
 ## 它能做什么
 
 - **建的是「你的」口味模型，不是某个类型的平均值。** AI 跑 `taste-data`，看你**看完**的番和
@@ -39,6 +43,39 @@ anime-taste 读取你的观看历史（比如 Jellyfin），给每部番补上
 - **打包成 AI 技能**——`skills/anime-taste/SKILL.md` 把整套玩法写给 AI Agent
   （Claude Code、OpenClaw、Cursor…）照着驱动。
 
+## 内置目录
+
+`catalog/catalog.json` 是一份 **2273 部动漫**的目录，每部一个中文名 + 一个**夸克网盘分享链**；
+`catalog/catalog_enriched.json` 是同一份列表、已匹配 TMDB 并打好 AniList 类型/标签/评分。
+`config.json` 的默认路径就指向它，所以你可以直接出推荐：
+
+```bash
+python3 src/recommend.py        # 对全部 2273 部按示例口味画像排序，零配置
+```
+
+**出处与致谢。** 这份「名字→链接」原始列表解析自一份社区共享的 WPS/金山文档（kdocs）收藏文档：
+**<https://www.kdocs.cn/l/cnOBXUamMBJJ>**（由其原作者整理维护——收集整理的功劳全归他/她，本项目
+只是解析了那张表）。其中的夸克链接指向第三方网盘分享，可用性不由本项目控制。如果你是该文档的维护者、
+希望重新署名或下架，请提 issue。想换成**你自己的**收藏：丢一份 `name + link` 的 `.docx`/`.csv`/
+`.json` 进来、重跑管线即可（会重新生成 `catalog/`）。
+
+## 每部番是怎么打上标签的
+
+推荐好不好，全看每部番的标签准不准。把**全部 2273 部**都打上标签，用了三种层层递进的方法；每条记录
+的来源都写在 `al_source` 字段里：
+
+1. **TMDB 匹配**（约 1400 部，基础轮）——每个中文名在 TMDB（zh-CN）搜索，拿到规范元数据、评分、
+   年份、海报，以及最关键的**日文原名**——这是下一步要用的钥匙。
+2. **AniList 按原名查**（+681）——用日文原名查 AniList，那里有全世界最细的动漫标签（异世界、治愈系、
+   主角开挂、时间操控…）。一轮 + 一轮清洗原名重查（`anilist_refill`）补上了大部分长尾。AniList 用
+   **中文名**搜基本搜不到——这正是要先经 TMDB 拿原名这一跳的原因。
+3. **LLM + 网页查证**（+192）——剩下最难啃的（2025–26 年还没进 AniList 的新番、续作/别名混乱、
+   原名是中文的国创）由 AI 阅读 MAL / AniList / Bangumi / 维基 / 萌娘百科来归类，产出同样的
+   `al_genres` / `al_tags` / `al_score`（`al_source: llm_web_*`）。
+
+结果：**2273 部 100% 都有标签**（2262 部带 AniList 级细标签），所以每一部都能被你的口味排序。在你自己
+的目录上重跑管线会自动复现第 1–2 步；第 3 步正是 AI Agent 发挥价值的地方。
+
 ## 为什么要它
 
 通用推荐只会塞给你「最热的」或「这个类型平均水平的」那部。它不知道：你能为了一段好的男女主感情线
@@ -54,9 +91,10 @@ anime-taste 读取你的观看历史（比如 Jellyfin），给每部番补上
 1. **一份观看历史**——要么是工具能访问的 **Jellyfin** 服务器（通过 API 拉看过/在看状态），要么
    一份手写的 `watched.json`（见 `examples/watched.sample.json`；每部番最少要 `name` +
    `played`/`pct`）。Infuse/Plex 用户可以导出成这个简单的 `watched.json`。
-2. **一份要从中推荐的动漫目录**——一组 `名字 + 链接`，`链接`是你下载器能用的任意东西（夸克/网盘
-   分享链、磁力、id…）。可以是从在线表格导出的 Word 表（`.docx`）、`.csv`（`name,link`）或
-   `.json`。anime-taste 把链接当成不透明字符串原样带过去。
+2. **一份要从中推荐的动漫目录**——*可选：仓库已自带一份 2273 部的目录（见 [内置目录](#内置目录)）*。
+   想用自己的：一组 `名字 + 链接`，`链接`是你下载器能用的任意东西（夸克/网盘分享链、磁力、id…），
+   形式可以是从在线表格导出的 Word 表（`.docx`）、`.csv`（`name,link`）或 `.json`。anime-taste
+   把链接当成不透明字符串原样带过去。
 3. **一个免费的 [TMDB API Key](https://www.themoviedb.org/settings/api)**——用来把每个名字
    解析成规范元数据和它的**日文原名**，这是查 AniList 标签的钥匙。（AniList 本身不需要 key。）
 
@@ -77,14 +115,14 @@ OpenClaw / Cursor…）。你也可以全手动跑脚本、自己写 `taste_prof
 ```bash
 git clone https://github.com/Fanxiaoyao66/anime-taste.git
 cd anime-taste
-cp config.example.json config.json        # 然后编辑：TMDB key、口味来源、推送方式
-pip install Pillow                        # 可选（海报长图）
+python3 src/recommend.py                  # 直接在内置的 2273 部目录上出推荐
 ```
 
-然后要么让 AI Agent 接管（推荐），要么自己跑：
+要变成你自己的：`cp config.example.json config.json`，填好 TMDB key / 口味来源 / 推送方式，
+可选 `pip install Pillow`（海报长图），然后要么让 AI Agent 接管（推荐——见 skill），要么自己跑：
 
 ```bash
-# 1) 摄取目录（路径在 config.json 的 paths.catalog_source）
+# 1) （仅当用你自己的目录时）摄取目录 -> catalog/（路径在 paths.catalog_source）
 python3 src/parse_catalog.py
 
 # 2) 富化（enrich_tmdb 要在能访问 TMDB 的机器上跑，比如你的 NAS）
