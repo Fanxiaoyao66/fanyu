@@ -12,7 +12,7 @@ only needs name + played/pct.
 
 Usage:  python3 src/jf_pull.py [--config config.json]
 """
-import sys, os, json, urllib.request, urllib.parse
+import sys, os, json, time, urllib.request, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from taste_core import load_config, save_json  # noqa: E402
@@ -41,14 +41,22 @@ def main():
     tv_types = set(jf.get("tv_library_types", ["tvshows"]))
     movie_types = set(jf.get("movie_library_types", ["movies"]))
 
-    def req(path, method="GET", token=None, body=None):
+    def req(path, method="GET", token=None, body=None, _tries=6):
         h = {"X-Emby-Authorization": AUTH, "Content-Type": "application/json"}
         if token:
             h["X-Emby-Token"] = token
         data = json.dumps(body).encode() if body is not None else None
-        r = urllib.request.Request(base + path, data=data, headers=h, method=method)
-        with urllib.request.urlopen(r, timeout=60) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        last = None
+        for _i in range(_tries):  # transient Jellyfin 401/restart -> retry before giving up
+            try:
+                r = urllib.request.Request(base + path, data=data, headers=h, method=method)
+                with urllib.request.urlopen(r, timeout=60) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except Exception as e:
+                last = e
+                if _i < _tries - 1:
+                    time.sleep(min(5 * (_i + 1), 30))
+        raise last
 
     auth = req("/Users/AuthenticateByName", "POST", body={"Username": jf["user"], "Pw": jf["password"]})
     token, uid = auth["AccessToken"], auth["User"]["Id"]

@@ -52,15 +52,23 @@ ARGS = []  # positional args after the command, set in main()
 
 
 # ---------- taste source ----------
-def jf_req(cfg, path, token=None, body=None, method="GET"):
+def jf_req(cfg, path, token=None, body=None, method="GET", _tries=6):
     base = cfg["taste_source"]["jellyfin"]["url"].rstrip("/")
     h = {"X-Emby-Authorization": AUTH, "Content-Type": "application/json"}
     if token:
         h["X-Emby-Token"] = token
     data = json.dumps(body).encode() if body is not None else None
-    r = urllib.request.Request(base + path, data=data, headers=h, method=method)
-    with urllib.request.urlopen(r, timeout=30) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    last = None
+    for _i in range(_tries):  # transient Jellyfin 401/restart -> retry before giving up
+        try:
+            r = urllib.request.Request(base + path, data=data, headers=h, method=method)
+            with urllib.request.urlopen(r, timeout=30) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            last = e
+            if _i < _tries - 1:
+                time.sleep(min(5 * (_i + 1), 30))
+    raise last
 
 
 def jf_auth(cfg):
@@ -517,22 +525,33 @@ def main():
     pos = positional(argv)
     cmd = pos[0] if pos else "recommend"
     ARGS = pos[1:]
-    if cmd == "taste-data":
-        cmd_taste_data(cfg)
-    elif cmd == "recommend":
-        cmd_recommend(cfg)
-    elif cmd == "weekly":
-        cmd_weekly(cfg)
-    elif cmd == "watch":
-        cmd_watch(cfg, init=("--init" in args))
-    elif cmd == "find":
-        cmd_find(cfg)
-    elif cmd == "dl":
-        cmd_dl(cfg)
-    elif cmd == "block":
-        cmd_block(cfg)
-    else:
-        print(__doc__)
+    try:
+        if cmd == "taste-data":
+            cmd_taste_data(cfg)
+        elif cmd == "recommend":
+            cmd_recommend(cfg)
+        elif cmd == "weekly":
+            cmd_weekly(cfg)
+        elif cmd == "watch":
+            cmd_watch(cfg, init=("--init" in argv))
+        elif cmd == "find":
+            cmd_find(cfg)
+        elif cmd == "dl":
+            cmd_dl(cfg)
+        elif cmd == "block":
+            cmd_block(cfg)
+        else:
+            print(__doc__)
+    except Exception:
+        import traceback
+        _tb = traceback.format_exc()
+        log(cfg, "FATAL %s\n%s" % (cmd, _tb))
+        if not DRY and cmd in ("weekly", "watch"):
+            try:
+                notify(cfg, "❌ anime-taste %s failed: %s" % (cmd, (_tb.strip().splitlines() or [""])[-1][:200]))
+            except Exception:
+                pass
+        raise
 
 
 if __name__ == "__main__":
