@@ -40,7 +40,7 @@ your taste model (YOU build this) ───────────────�
 
 ## First-time setup (once)
 
-> **A ready catalog already ships** at `catalog/catalog_enriched.json` (2,273 anime with
+> **A ready catalog already ships** at `catalog/catalog_enriched.json` (2,344 anime with
 > Quark links, already tagged), and `config.json` defaults point at it. If the user is fine
 > using it, **skip steps 2–3** and go straight to building the taste profile — recommend
 > works immediately. Do steps 2–3 only when the user brings their own catalog.
