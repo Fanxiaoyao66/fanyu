@@ -22,7 +22,8 @@ try:
 except Exception:
     pass
 
-AUTH = 'MediaBrowser Client="anime-taste", Device="cli", DeviceId="anime-taste-cli", Version="1.0"'
+from jellyfin_auth import authorization
+AUTH = authorization('history-pull')
 
 
 def main():

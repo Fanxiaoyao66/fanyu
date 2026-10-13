@@ -27,7 +27,8 @@ except Exception:
     pass
 
 DRY = "--dry" in sys.argv
-AUTH = 'MediaBrowser Client="anime-taste", Device="cron", DeviceId="anime-taste-rt", Version="1.0"'
+from jellyfin_auth import authorization
+AUTH = authorization('runtime')
 
 _FLAGS_WITH_VALUE = {"--config", "--top"}
 

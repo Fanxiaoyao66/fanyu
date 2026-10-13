@@ -9,7 +9,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-7C3AED.svg"></a>
   <img alt="Python 3.8+" src="https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white">
-  <img alt="目录 2344 部动漫" src="https://img.shields.io/badge/%E7%9B%AE%E5%BD%95-2%2C344%20%E9%83%A8%E5%8A%A8%E6%BC%AB-EC4899">
+  <img alt="目录 2435 部动漫" src="https://img.shields.io/badge/%E7%9B%AE%E5%BD%95-2%2C435%20%E9%83%A8%E5%8A%A8%E6%BC%AB-EC4899">
   <a href="https://github.com/Fanxiaoyao66/quark-tracker"><img alt="姊妹项目 quark-tracker" src="https://img.shields.io/badge/%E5%A7%8A%E5%A6%B9%E9%A1%B9%E7%9B%AE-quark--tracker-A78BFA"></a>
 </p>
 
@@ -39,9 +39,23 @@ anime-taste 读取你的观看历史（比如 Jellyfin），给每部番补上
                                        → 微信 / Telegram / Bark / webhook / 终端
 ```
 
-> **🎁 开箱即用。** 本仓库自带一份现成目录：**2344 部动漫**（中文名 + 夸克网盘分享链），且已
+> **🎁 开箱即用。** 本仓库自带一份现成目录：**2435 部动漫**（中文名 + 夸克网盘分享链），且已
 > 匹配 TMDB、打好 AniList 类型/标签/评分——所以 clone 下来直接 `python3 src/recommend.py`
 > 就能出真实推荐，不用自己建目录。见 [内置目录](#内置目录)。
+
+
+## 2026 年 10 月更新
+
+目录更新为 **2435 条**，相比上次公开快照净增 **91 条**，包含九月、十月增量和分享链接修订。
+保留元数据来源、检查日期与可信度；只有类型兜底的条目不宣称已核实细标签。链接检查只代表
+当时可读取，不保证今后始终有效。
+
+修复 Jellyfin 并发登录竞态：每个进程使用独立 DeviceId，进程内请求复用同一身份，避免周推、
+看完检测和拉取历史互相吊销 token。轮询也可错峰为 `5,35 * * * *`。
+
+交给 quark-tracker 下载时，用户指定第 N 季就显式传 `--season N`。本次不包含个人观看记录、
+口味画像或通知账号。测试：`python3 -m unittest discover -s tests -v`。
+
 
 ## 它能做什么
 
@@ -63,12 +77,12 @@ anime-taste 读取你的观看历史（比如 Jellyfin），给每部番补上
 
 ## 内置目录
 
-`catalog/catalog.json` 是一份 **2344 部动漫**的目录，每部一个中文名 + 一个**夸克网盘分享链**；
+`catalog/catalog.json` 是一份 **2435 部动漫**的目录，每部一个中文名 + 一个**夸克网盘分享链**；
 `catalog/catalog_enriched.json` 是同一份列表、已匹配 TMDB 并打好 AniList 类型/标签/评分。
 `config.json` 的默认路径就指向它，所以你可以直接出推荐：
 
 ```bash
-python3 src/recommend.py        # 对全部 2344 部按示例口味画像排序，零配置
+python3 src/recommend.py        # 对全部 2435 部按示例口味画像排序，零配置
 ```
 
 **出处与致谢。** 这份「名字→链接」原始列表解析自一份社区共享的 WPS/金山文档（kdocs）收藏文档：
@@ -79,7 +93,7 @@ python3 src/recommend.py        # 对全部 2344 部按示例口味画像排序�
 
 ## 每部番是怎么打上标签的
 
-推荐好不好，全看每部番的标签准不准。把**全部 2344 部**都打上标签，用了三种层层递进的方法；每条记录
+目录通过以下三种方法补充元数据；每条记录
 的来源都写在 `al_source` 字段里：
 
 1. **TMDB 匹配**（约 1400 部，基础轮）——每个中文名在 TMDB（zh-CN）搜索，拿到规范元数据、评分、
@@ -91,8 +105,7 @@ python3 src/recommend.py        # 对全部 2344 部按示例口味画像排序�
    原名是中文的国创）由 AI 阅读 MAL / AniList / Bangumi / 维基 / 萌娘百科来归类，产出同样的
    `al_genres` / `al_tags` / `al_score`（`al_source: llm_web_*`）。
 
-结果：**2344 部 100% 都有标签**（2333 部带 AniList 级细标签），所以每一部都能被你的口味排序。在你自己
-的目录上重跑管线会自动复现第 1–2 步；第 3 步正是 AI Agent 发挥价值的地方。
+当前快照：**2435 条，2432 条有海报，2418 条有细标签，2426 条有类型标签**。部分新增条目仅有 TMDB 类型兜底，保留 `al_confident: false`，不补造细标签和评分。上面的分批数字描述最初富化过程，不是当前快照统计；重跑管线可复现第 1–2 步，含糊匹配仍需复核。
 
 ## 为什么要它
 
@@ -109,7 +122,7 @@ python3 src/recommend.py        # 对全部 2344 部按示例口味画像排序�
 1. **一份观看历史**——要么是工具能访问的 **Jellyfin** 服务器（通过 API 拉看过/在看状态），要么
    一份手写的 `watched.json`（见 `examples/watched.sample.json`；每部番最少要 `name` +
    `played`/`pct`）。Infuse/Plex 用户可以导出成这个简单的 `watched.json`。
-2. **一份要从中推荐的动漫目录**——*可选：仓库已自带一份 2344 部的目录（见 [内置目录](#内置目录)）*。
+2. **一份要从中推荐的动漫目录**——*可选：仓库已自带一份 2435 部的目录（见 [内置目录](#内置目录)）*。
    想用自己的：一组 `名字 + 链接`，`链接`是你下载器能用的任意东西（夸克/网盘分享链、磁力、id…），
    形式可以是从在线表格导出的 Word 表（`.docx`）、`.csv`（`name,link`）或 `.json`。anime-taste
    把链接当成不透明字符串原样带过去。
@@ -133,7 +146,7 @@ OpenClaw / Cursor…）。你也可以全手动跑脚本、自己写 `taste_prof
 ```bash
 git clone https://github.com/Fanxiaoyao66/anime-taste.git
 cd anime-taste
-python3 src/recommend.py                  # 直接在内置的 2344 部目录上出推荐
+python3 src/recommend.py                  # 直接在内置的 2435 部目录上出推荐
 ```
 
 要变成你自己的：`cp config.example.json config.json`，填好 TMDB key / 口味来源 / 推送方式，

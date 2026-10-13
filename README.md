@@ -9,7 +9,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-7C3AED.svg"></a>
   <img alt="Python 3.8+" src="https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white">
-  <img alt="catalog: 2,344 anime" src="https://img.shields.io/badge/catalog-2%2C344%20anime-EC4899">
+  <img alt="catalog: 2,435 anime" src="https://img.shields.io/badge/catalog-2%2C435%20anime-EC4899">
   <a href="https://github.com/Fanxiaoyao66/quark-tracker"><img alt="companion: quark-tracker" src="https://img.shields.io/badge/companion-quark--tracker-A78BFA"></a>
 </p>
 
@@ -40,10 +40,28 @@ your taste model  (an AI builds this from your history) ────────
                                           → WeChat / Telegram / Bark / webhook / stdout
 ```
 
-> **🎁 Batteries included.** This repo ships a ready-to-use catalog of **2,344 anime**
+> **🎁 Batteries included.** This repo ships a ready-to-use catalog of **2,435 anime**
 > (Chinese title + Quark 网盘 share link), already matched to TMDB and tagged with AniList
 > genres/tags/scores — so `python3 src/recommend.py` returns real recommendations the moment
 > you clone, no catalog-building required. See [Bundled catalog](#bundled-catalog).
+
+
+## October 2026 update
+
+The bundled catalog now has 2,435 entries (91 net additions since the July public
+snapshot), including the September and October updates and corrected share links.
+Provenance/confidence fields are retained; fallback genres are not claimed as
+verified fine tags. Availability checks are dated observations, not guarantees.
+
+Jellyfin authentication now uses one unique device identity per process, reused
+for all requests in that process. Concurrent weekly/watch/history jobs no longer
+reuse one login identity and revoke each other's tokens. Stagger watch polling,
+for example `5,35 * * * *`, to reduce load at the weekly boundary as well.
+
+For quark-tracker downloads, pass an explicit requested season with `--season N`.
+Keep personal watch history, profiles, credentials and notification recipients private.
+Tests: `python3 -m unittest discover -s tests -v`.
+
 
 ## What it can do
 
@@ -69,13 +87,13 @@ your taste model  (an AI builds this from your history) ────────
 
 ## Bundled catalog
 
-`catalog/catalog.json` is a catalog of **2,344 anime**, each a Chinese title + a
+`catalog/catalog.json` is a catalog of **2,435 anime**, each a Chinese title + a
 **Quark (夸克网盘) share link**; `catalog/catalog_enriched.json` is that same list already
 matched to TMDB and tagged with AniList genres/tags/scores. `config.json`'s defaults point
 at it, so you can recommend immediately:
 
 ```bash
-python3 src/recommend.py        # ranks all 2,344 against the example taste profile, no setup
+python3 src/recommend.py        # ranks all 2,435 against the example taste profile, no setup
 ```
 
 **Source & credit.** The raw title→link list is parsed from a community-shared collection
@@ -88,8 +106,7 @@ an issue. To use your **own** collection instead, drop a `.docx`/`.csv`/`.json` 
 
 ## How every title got tagged
 
-Recommendations are only as good as each show's tags, so getting **all 2,344 titles**
-tagged took three escalating methods. The provenance of each entry is recorded in its
+The catalog uses three enrichment methods, with provenance and confidence retained per entry. The provenance of each entry is recorded in its
 `al_source` field:
 
 1. **TMDB match** (~1,400 titles, the base pass) — each Chinese title is searched on TMDB
@@ -105,9 +122,7 @@ tagged took three escalating methods. The provenance of each entry is recorded i
    reading MAL / AniList / Bangumi / Wikipedia / Moegirl and emitting the same
    `al_genres` / `al_tags` / `al_score` shape (`al_source: llm_web_*`).
 
-Result: **100% of the 2,344 are tagged** (2,333 with fine AniList-style tags), so every one
-is rankable by your taste. Re-running the pipeline on your own catalog reproduces steps 1–2
-automatically; step 3 is where an AI agent earns its keep.
+Current snapshot: **2,435 entries, 2,432 with posters, 2,418 with fine tags, and 2,426 with genre labels**. Some recent titles only have TMDB genre fallback (`al_confident: false`); missing fine tags and scores are not fabricated. Re-running enrichment reproduces steps 1–2; ambiguous identities still need review. The historical batch counts above describe the initial enrichment, not this snapshot.
 
 ## Why
 
@@ -127,7 +142,7 @@ You need the three things the pipeline joins together:
    watched/in-progress status via the API), **or** a hand-written `watched.json`
    (see `examples/watched.sample.json`; minimum is `name` + `played`/`pct` per show).
    Infuse/Plex users can export to the simple `watched.json` form.
-2. **A catalog of anime to recommend from** — *optional: a 2,344-anime catalog already
+2. **A catalog of anime to recommend from** — *optional: a 2,435-anime catalog already
    ships (see [Bundled catalog](#bundled-catalog))*. To use your own: a list of
    `name + link`, where `link` is whatever your downloader consumes (a Quark/网盘 share
    link, a magnet, an id…), supplied as a Word table exported from an online sheet
@@ -157,7 +172,7 @@ and write `taste_profile.json` yourself, but the agent is the point.
 ```bash
 git clone https://github.com/Fanxiaoyao66/anime-taste.git
 cd anime-taste
-python3 src/recommend.py                  # works immediately on the bundled 2,344-anime catalog
+python3 src/recommend.py                  # works immediately on the bundled 2,435-anime catalog
 ```
 
 To make it yours: `cp config.example.json config.json`, fill in your TMDB key / taste source

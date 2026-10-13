@@ -40,7 +40,7 @@ your taste model (YOU build this) ───────────────�
 
 ## First-time setup (once)
 
-> **A ready catalog already ships** at `catalog/catalog_enriched.json` (2,344 anime with
+> **A ready catalog already ships** at `catalog/catalog_enriched.json` (2,435 anime with
 > Quark links, already tagged), and `config.json` defaults point at it. If the user is fine
 > using it, **skip steps 2–3** and go straight to building the taste profile — recommend
 > works immediately. Do steps 2–3 only when the user brings their own catalog.
@@ -123,11 +123,19 @@ recommend here, fetch there.
 
 ## Notes & gotchas
 
-- **AniList tags are the engine.** A title with no `al_tags` (enrichment miss) can't be
-  placed and is skipped. AniList search by Chinese name ~fails — that's why stage 1
+- **AniList tags are the engine.** Fine tags improve ranking; genre-only fallbacks remain less precise. Preserve
+  `al_source`/`al_confident` and do not invent fine tags or ratings. AniList search by Chinese name ~fails — that's why stage 1
   (TMDB) gets the **Japanese original name** first and stage 2 keys AniList on it.
 - TMDB from mainland China is blocked on home ISPs; run `enrich_tmdb` on a server.
 - Delivery is pluggable: `notify.type` = `none` (print), `command` (run any sender with
   `{message}`/`{image}` — a local poster-grid file), or `webhook` (text only).
 - Never commit `config.json`, `taste_profile.json`, `data/`, or the user's catalog —
   they hold credentials / personal data (already in `.gitignore`).
+
+## Season-specific downloader handoff
+
+When a user asks for a specific season, preserve the season in the handoff:
+`quark_ctl.py autodl --link <link> --name <show> --season N` (background execution).
+The catalog title is only a hint about share contents. Use the downloader's read-only
+audit, existing-library checks and requested-season guards. Do not silently download
+all seasons from a collection or rerun a season already downloaded and monitored.

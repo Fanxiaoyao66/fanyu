@@ -60,7 +60,7 @@ def main():
     rows, profile = build(cfg, top)
     save_json(rows, cfg["_paths"]["recommendations"])
 
-    print("candidates (watched excluded, have fine tags): %d -> %s"
+    print("candidates (watched excluded, have tags or genres): %d -> %s"
           % (len(rows), cfg["_paths"]["recommendations"]))
     clusters = {k: v for k, v in profile.get("clusters", {}).items() if not k.startswith("_")}
     for ck, c in clusters.items():
