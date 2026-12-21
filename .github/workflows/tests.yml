@@ -1,14 +1,20 @@
 name: tests
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   regression:
-    runs-on: ubuntu-latest
+    # Ubuntu 24.04 also provides Python 3.9 for the original CLI.
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
-        python: ['3.9', '3.12']
+        python: ['3.9', '3.11', '3.12']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
+      - run: python -m compileall -q src server
+      - run: node --check server/app.js && node --check server/personal.js
       - run: python -m unittest discover -s tests -v
