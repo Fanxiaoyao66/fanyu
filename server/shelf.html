@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer">
+<title>番屿 · Fanyu</title>
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css">
+<script src="personal.js"></script></head><body>
+<header class="mast"><div class="wrap mastbar">
+<a class="brand" href="#" aria-label="番屿首页"><img src="mark.svg" width="39" height="39" alt="">番屿</a>
+<nav id="nav" aria-label="主导航">
+<button data-page="all" class="current">发现</button><button data-page="saved">我的收藏</button><button data-page="history">最近浏览</button>
+<button id="account" title="连接个人片库">我的片库</button></nav>
+<div class="tools"><label class="search"><i data-icon="search"></i><input type="search" placeholder="搜索番名、角色、标签…" id="q" aria-label="搜索番名、角色、标签" autocomplete="off"><kbd>/</kbd></label>
+<button id="theme" class="iconbutton" title="切换深浅色" aria-label="切换深浅色"><i data-icon="moon"></i></button>
+<button id="about" class="iconbutton" title="资料与更新" aria-label="资料与更新"><i data-icon="info"></i></button></div>
+</div></header>
+<main class="wrap">
+<div id="loading" role="status"><span></span>正在打开番剧库…</div>
+<section id="hero" aria-label="精选番剧" hidden>
+<div id="slide"></div>
+<div id="heroNav"><div id="dots"></div><button id="back" title="上一部" aria-label="上一部"><i data-icon="left"></i></button><button id="next" title="下一部" aria-label="下一部"><i data-icon="right"></i></button></div>
+</section>
+<section id="library" hidden>
+<div class="sectionline"><h2 id="heading">全部番剧</h2><span id="total" aria-live="polite"></span>
+<div class="controls"><button id="clearHistory" hidden>清空记录</button>
+<label id="order"><i data-icon="order"></i><select id="sort" aria-label="排序"><option value="smart">推荐排序</option><option value="score">综合分最高</option><option value="new">最新播出</option><option value="early">最早播出</option><option value="votes">评分人数</option><option value="trust">评分可信度</option></select><i data-icon="down"></i></label>
+<button id="toggle" aria-expanded="false" aria-controls="filters"><i data-icon="filter"></i><span>筛选</span><em id="active"></em></button>
+</div></div>
+<div class="chipline"><div id="genres" class="chips"></div><button id="more" aria-label="更多类型" title="更多类型"><i data-icon="down"></i></button></div>
+<div id="filters" hidden>
+<div id="selectors"></div><div id="aichoice"><b>AI 标签</b><small>可多选，需同时符合</small><button class="textbtn reset">重置筛选</button></div><div id="tags" class="chips"></div>
+<p id="notice"></p></div>
+<div id="picked"></div>
+<div id="shelf"></div>
+<div id="nothing" hidden></div>
+<div id="pager"></div>
+</section>
+<footer><span id="foot"></span><button id="credits" class="textbtn">数据与评分说明</button></footer>
+</main>
+<dialog id="dialog" aria-labelledby="dialogName"><div id="detail"></div><button id="close" aria-label="关闭详情" title="关闭"><i data-icon="x"></i></button></dialog>
+<div id="message" role="status"></div><button id="up" hidden aria-label="回到顶部"><i data-icon="up"></i></button>
+<script src="catalog.js"></script>
+<script src="app.js"></script>
+</body></html>

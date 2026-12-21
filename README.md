@@ -1,245 +1,63 @@
-<p align="center">
-  <img src="assets/logo.svg" alt="anime-taste — AI-driven anime recommender that learns your taste" width="600">
-</p>
+<p align="center"><img src="server/mark.svg" width="84" alt="番屿"></p>
+<h1 align="center">番屿 · Fanyu</h1>
+<p align="center">把想看的番、看过的番和还缺的几集放到一个页面里。</p>
+<p align="center"><a href="SETUP.md">部署指南</a> · <a href="README.en.md">English</a> · <a href="CLI.zh-CN.md">原版命令行</a> · <a href="LICENSE">AGPL-3.0</a></p>
 
-<p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md">中文</a>
-</p>
+番屿是一套可以在电脑或 NAS 上运行的动漫图书馆。它从 `anime-taste` 推荐工具演进而来。可以先用内置片单浏览作品，再按需接入 Jellyfin、中文语义模型和自己的片源。
 
-<p align="center">
-  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-7C3AED.svg"></a>
-  <img alt="Python 3.8+" src="https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white">
-  <img alt="catalog: 2,435 anime" src="https://img.shields.io/badge/catalog-2%2C435%20anime-EC4899">
-  <a href="https://github.com/Fanxiaoyao66/quark-tracker"><img alt="companion: quark-tracker" src="https://img.shields.io/badge/companion-quark--tracker-A78BFA"></a>
-</p>
+## 先打开看看
 
-<p align="center">
-  <sub>
-  <b>Keywords</b>: anime recommender · AI anime recommendation · taste profile · 动漫推荐 · 追番推荐 · AI 推荐动漫 · 口味画像 ·
-  Jellyfin · AniList · TMDB · Bangumi · Infuse · 夸克网盘 / Quark · self-hosted · AI agent · LLM · Claude / OpenClaw skill · anime watchlist
-  </sub>
-</p>
-
-# anime-taste
-
-**Learn your anime taste from what you've actually watched, then auto-recommend anime you'll like — driven by an AI agent.**
-
-anime-taste reads your watch history (e.g. from Jellyfin), enriches every show with
-fine-grained [AniList](https://anilist.co) tags, and lets an AI agent build a **personal
-taste model** of you. It then scores a catalog of anime against that model and surfaces
-the best titles you *haven't* seen yet — pushed to you on a schedule, on demand, or the
-moment you finish a series. It's the recommendation brain; pair it with a downloader like
-[**quark-tracker**](https://github.com/Fanxiaoyao66/quark-tracker) to actually fetch the picks.
-
-```
-catalog (.docx/.csv/.json)  ──►  TMDB match  ──►  AniList fine tags  ──┐
-your watch history (Jellyfin/file)  ──────────────────────────────────┤
-your taste model  (an AI builds this from your history) ──────────────┤
-                                                                       ▼
-                                          ranked, de-duplicated, watched-excluded picks
-                                          → WeChat / Telegram / Bark / webhook / stdout
-```
-
-> **🎁 Batteries included.** This repo ships a ready-to-use catalog of **2,435 anime**
-> (Chinese title + Quark 网盘 share link), already matched to TMDB and tagged with AniList
-> genres/tags/scores — so `python3 src/recommend.py` returns real recommendations the moment
-> you clone, no catalog-building required. See [Bundled catalog](#bundled-catalog).
-
-
-## October 2026 update
-
-The bundled catalog now has 2,435 entries (91 net additions since the July public
-snapshot), including the September and October updates and corrected share links.
-Provenance/confidence fields are retained; fallback genres are not claimed as
-verified fine tags. Availability checks are dated observations, not guarantees.
-
-Jellyfin authentication now uses one unique device identity per process, reused
-for all requests in that process. Concurrent weekly/watch/history jobs no longer
-reuse one login identity and revoke each other's tokens. Stagger watch polling,
-for example `5,35 * * * *`, to reduce load at the weekly boundary as well.
-
-For quark-tracker downloads, pass an explicit requested season with `--season N`.
-Keep personal watch history, profiles, credentials and notification recipients private.
-Tests: `python3 -m unittest discover -s tests -v`.
-
-
-## What it can do
-
-- **Builds a taste model _of you_, not a genre average.** An AI agent runs `taste-data`,
-  sees which AniList tags dominate the shows you **finished** vs **dropped**, asks you a
-  few calibrating questions, and writes a `taste_profile.json` — clusters of tags with
-  weights, hard dislikes, a quality gate, and a recency penalty. You sign off on it.
-- **Recommends only what you haven't watched.** Everything in your library (and a
-  blocklist) is excluded automatically; sequels can be skipped so you don't get
-  "Season 3" of a show you never started.
-- **On-demand, by genre, in any language.** "recommend me some healing anime" /
-  "推荐几部机战番" → it maps the genre word to AniList tags and ranks by your taste.
-- **Find a title** in your catalog by name or Japanese original name (fuzzy).
-- **Weekly auto-picks** — a balanced mix across your taste clusters, on a cron.
-- **Finish-triggered picks** — when you complete a series that has actually *ended*
-  (checked against TMDB), it pushes similar shows.
-- **Numbered replies** — picks are delivered numbered; reply with the numbers you want
-  and hand those links to your downloader; say "block 3" to never see one again.
-- **Pluggable delivery** — print to stdout, run any sender command (with a stitched
-  poster grid image), or POST to a webhook (ServerChan / Bark / …).
-- **Packaged as an AI skill** — `skills/anime-taste/SKILL.md` tells an agent
-  (Claude Code, OpenClaw, Cursor, …) exactly how to drive the whole thing.
-
-## Bundled catalog
-
-`catalog/catalog.json` is a catalog of **2,435 anime**, each a Chinese title + a
-**Quark (夸克网盘) share link**; `catalog/catalog_enriched.json` is that same list already
-matched to TMDB and tagged with AniList genres/tags/scores. `config.json`'s defaults point
-at it, so you can recommend immediately:
+使用 Python 3.11 或 3.12，在终端运行以下命令。基础网页只用 Python 标准库。
 
 ```bash
-python3 src/recommend.py        # ranks all 2,435 against the example taste profile, no setup
+git clone https://github.com/Fanxiaoyao66/fanyu.git
+cd fanyu
+python server/fanyu.py
 ```
 
-**Source & credit.** The raw title→link list is parsed from a community-shared collection
-doc on WPS/kdocs: **<https://www.kdocs.cn/l/cnOBXUamMBJJ>** (compiled and maintained by its
-original author — all credit for assembling the collection is theirs; this project only
-parsed the table). The Quark links point to third-party网盘 shares whose availability this
-project does not control. If you maintain that doc and want it re-credited or removed, open
-an issue. To use your **own** collection instead, drop a `.docx`/`.csv`/`.json` of
-`name + link` in and re-run the pipeline (it regenerates `catalog/`).
+打开 [http://127.0.0.1:8789](http://127.0.0.1:8789)。也可以在项目根目录运行 `docker compose up -d`。首次启动会生成 `runtime/private/access.key`，在「我的片库」输入其中的连接码即可同步收藏、最近浏览和手动已看。未连接时，收藏和浏览保存在当前浏览器。
 
-## How every title got tagged
+## 可以做什么
 
-The catalog uses three enrichment methods, with provenance and confidence retained per entry. The provenance of each entry is recorded in its
-`al_source` field:
+| 你想做的事 | 番屿的做法 |
+| --- | --- |
+| 找一部适合今晚看的番 | 搜索中文名、原名或标签，可组合年份区间、内容标记、观看状态、评分和多个 AI 标签 |
+| 看评分靠不靠谱 | 对照 AniList、MyAnimeList、Bangumi、TMDB 的评分、人数、日期和统计范围，区分全剧分与分季分 |
+| 了解标签的依据 | 查看剧情、角色、短评和平台标签的证据数量。完整更新在自己的机器上运行中文 BGE |
+| 找到同系列的其他季度 | 按作品和季度展示关联条目，区分已收录、缺集、片源暂缺与待核对 |
+| 接着上次看 | 接入 Jellyfin 后按集显示入库和观看进度，手动已看保存在番屿 |
+| 补齐缺集 | 启用夸克后可预览片源、选择字幕组、按集排队、补齐缺集，并查看传输速度和进度 |
+| 根据口味找新番 | 命令行结合观看记录、明确反馈和作品相似度推荐，支持相似作品和未看库存查询 |
 
-1. **TMDB match** (~1,400 titles, the base pass) — each Chinese title is searched on TMDB
-   (zh-CN) for canonical metadata, a rating, the year, a poster, and — crucially — the
-   **Japanese original name**, the key the next step depends on.
-2. **AniList by original name** (+681) — that Japanese name is looked up on AniList, which
-   has the most fine-grained anime tags anywhere (Isekai, Iyashikei, Overpowered MC, Time
-   Manipulation…). A first pass plus a cleaned-name re-pass (`anilist_refill`) covered most
-   of the long tail. AniList search by *Chinese* name basically fails — which is the whole
-   reason for the TMDB → original-name hop.
-3. **LLM + web research** (+192) — the stubborn remainder (brand-new 2025–26 shows not yet
-   on AniList, messy sequel/alias names, Chinese-original donghua) were classified by an AI
-   reading MAL / AniList / Bangumi / Wikipedia / Moegirl and emitting the same
-   `al_genres` / `al_tags` / `al_score` shape (`al_source: llm_web_*`).
+### 内置索引
 
-Current snapshot: **2,435 entries, 2,432 with posters, 2,418 with fine tags, and 2,426 with genre labels**. Some recent titles only have TMDB genre fallback (`al_confident: false`); missing fine tags and scores are not fabricated. Re-running enrichment reproduces steps 1–2; ambiguous identities still need review. The historical batch counts above describe the initial enrichment, not this snapshot.
+随仓库附带的[精简索引](catalog/facts.json)对应[原公开片单](catalog/catalog_enriched.json)，包含 **2,399 个作品及分季条目、167 种标签**。其中 2,386 个条目有四站编号，2,375 个有四站评分和人数。它是一次快照，不代表片源仍然可用。
 
-## Why
+初始封面由浏览器按需从 TMDB 或 AniList 加载。简介、角色资料、评论原文、模型权重和个人观看记录不随仓库发布。[完整更新](SETUP.md#完整元数据与中文标签)会建立本地元数据和图片缓存。默认关闭网盘巡检、转存和下载。请仅接入有权使用的资源。
 
-Generic recommenders push the popular thing, or the average-of-a-genre thing. They don't
-know that you'll forgive a "torture" plot for a great romance arc but bounce off a dumb
-power-fantasy, that ecchi is a *plus* for you but gore is an instant no, or that you watch
-shows with weak art slower. That nuance lives in your watch history + a short conversation.
-anime-taste captures it as an explicit, editable weight model — and because an **AI builds
-and tunes it**, you get a recommender that argues its picks in your own terms, and that you
-can correct in plain language ("stop recommending tragedies").
-
-## Prerequisites
-
-You need the three things the pipeline joins together:
-
-1. **A watch history** — either a **Jellyfin** server the tool can reach (it pulls
-   watched/in-progress status via the API), **or** a hand-written `watched.json`
-   (see `examples/watched.sample.json`; minimum is `name` + `played`/`pct` per show).
-   Infuse/Plex users can export to the simple `watched.json` form.
-2. **A catalog of anime to recommend from** — *optional: a 2,435-anime catalog already
-   ships (see [Bundled catalog](#bundled-catalog))*. To use your own: a list of
-   `name + link`, where `link` is whatever your downloader consumes (a Quark/网盘 share
-   link, a magnet, an id…), supplied as a Word table exported from an online sheet
-   (`.docx`), a `.csv` (`name,link`), or a `.json`. anime-taste treats the link as opaque
-   and just carries it through.
-3. **A free [TMDB API key](https://www.themoviedb.org/settings/api)** — used to resolve
-   each title to canonical metadata and its **Japanese original name**, which is the key
-   to AniList's tags. (AniList itself needs no key.)
-
-And, to get the "AI builds your taste" experience, an **AI agent with shell access** to
-run the scripts (Claude Code / OpenClaw / Cursor / …). You *can* run everything by hand
-and write `taste_profile.json` yourself, but the agent is the point.
-
-## Environment
-
-- **Python 3.8+** — standard library only for the core. `Pillow` is optional, just for the
-  stitched poster-grid image in notifications (`pip install Pillow`).
-- **No database, no service.** Everything is plain JSON files on disk; scripts are
-  one-shot and safe to cron.
-- **Network**: `api.themoviedb.org` must be reachable for the TMDB enrich step — on
-  mainland-China home ISPs it's blocked, so run that one step on a server/NAS/VPS.
-  `graphql.anilist.co` is reachable from most networks.
-- **OS**: Linux / macOS / Windows. Tested with Python 3.12.
-
-## Install
+### 试试推荐
 
 ```bash
-git clone https://github.com/Fanxiaoyao66/anime-taste.git
-cd anime-taste
-python3 src/recommend.py                  # works immediately on the bundled 2,435-anime catalog
+python server/anime_reco.py preview 6
+python server/anime_reco.py similar 葬送的芙莉莲 3
+python server/anime_reco.py info bgm:400602
 ```
 
-To make it yours: `cp config.example.json config.json`, fill in your TMDB key / taste source
-/ delivery, optionally `pip install Pillow` (poster grid), then either let an AI agent take
-over (recommended — see the skill) or run the pipeline yourself:
+没有观看记录时，预览按作品质量、标签和多样性挑选。网页的「推荐排序」以编辑精选、评分、可信度和年份为主。个性化推荐使用上面的命令行入口。
 
-```bash
-# 1) (only if using your OWN catalog) ingest it -> catalog/  (path: paths.catalog_source)
-python3 src/parse_catalog.py
+## 目录
 
-# 2) enrich  (run enrich_tmdb where TMDB is reachable, e.g. your NAS)
-python3 src/enrich_tmdb.py
-python3 src/enrich_anilist.py
+| 位置 | 内容 |
+| --- | --- |
+| [server](server) | Web 前端、HTTP 服务、个人片库、Jellyfin、推荐和分集队列 |
+| [server/metadata](server/metadata) | 作品匹配、评分汇总、BGE 与标签规则 |
+| [server/quark](server/quark) | 可选的 quark-auto-save 接口 |
+| [server/remote](server/remote) | 可选的双向 TLS 网关和登录页 |
+| [src](src) · [skills](skills) | 保留的 anime-taste 命令行和 Agent 技能 |
+| [tests](tests) | 运行 `python -m unittest discover -s tests -v` 进行离线测试 |
 
-# 3) pull watch history (skip if you wrote watched.json yourself)
-python3 src/jf_pull.py
+原版用户可继续使用 [中文 CLI 手册](CLI.zh-CN.md) 或 [English CLI guide](CLI.md)。原有配置文件保持独立。请勿把 `runtime/`、账号信息、Cookie、证书或个人片单提交到仓库。
 
-# 4) build your taste model  ← the AI's job; see skills/anime-taste/SKILL.md
-python3 src/anime_taste.py taste-data        # tag fingerprint of what you've watched
-#   ...agent analyzes + asks a few questions + writes taste_profile.json...
-cp taste_profile.example.json taste_profile.json   # (or let the agent write it)
+## 数据与许可
 
-# 5) recommend
-python3 src/recommend.py --top 15            # inspect the ranking, per cluster
-python3 src/anime_taste.py recommend 6       # deliver picks
-python3 src/anime_taste.py recommend healing # on-demand by genre
-python3 src/anime_taste.py find "Frieren"    # locate a title in your catalog
-```
-
-### One-command AI deploy
-
-Have an agent with shell/SSH access set it up. Paste this:
-
-```text
-Set up "anime-taste" (https://github.com/Fanxiaoyao66/anime-taste) for me:
-1. git clone it, cp config.example.json config.json.
-2. Ask me for: my Jellyfin URL+login (or that I'll provide watched.json), my TMDB API
-   key, where my anime catalog file is, and how I want picks delivered.
-3. Run parse_catalog + enrich_tmdb (on a host that can reach TMDB) + enrich_anilist + jf_pull.
-4. Run `anime_taste.py taste-data`, analyze my tags, ask me 4–5 calibration questions,
-   then write taste_profile.json and show me the top picks per cluster to confirm.
-5. Once I approve, set up a weekly cron and tell me how to ask for on-demand recs.
-```
-
-The skill at `skills/anime-taste/SKILL.md` contains the full agent playbook.
-
-## How the score works (short version)
-
-Each enriched title gets a score = Σ(taste-cluster tag weights) + global prefs + negative
-tags + genre weights + a quality bonus (from AniList/TMDB rating) + a recency penalty. The
-cluster contributing the most becomes the title's bucket (used for the weekly mix and the
-emoji/label in messages). It's deliberately simple, explicit, and **fully driven by your
-`taste_profile.json`** — no opaque model, so the AI (and you) can read and tune every number.
-
-## Privacy
-
-Your catalog, watch history, taste model, and credentials never leave your machine and are
-**git-ignored** by default (`config.json`, `taste_profile.json`, `data/`, any `*.docx`).
-Only TMDB/AniList lookups go out, keyed by anime titles — nothing about you.
-
-## Companion project
-
-- [**quark-tracker**](https://github.com/Fanxiaoyao66/quark-tracker) — give it a Quark
-  share link and it downloads + TMDB-renames the episodes into your media library.
-  anime-taste picks *what* to watch; quark-tracker *fetches* it.
-
-## License
-
-[AGPL-3.0](LICENSE). If you run a modified version as a network service, you must release
-your changes.
+源码沿用 [GNU AGPL v3](LICENSE)。作品及图片权益归原权利人所有。数据来源及运行要求见[部署指南](SETUP.md)。This product uses the TMDB API but is not endorsed or certified by TMDB.

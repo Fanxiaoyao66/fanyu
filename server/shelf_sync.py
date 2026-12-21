@@ -1,0 +1,660 @@
+"""Personal state and queued operation service. No public TCP listener."""
+
+import time, threading, socketserver, secrets, signal, os, json, hashlib, tempfile, contextlib, subprocess
+from shelf_episodes import *
+from shelf_transfer import BASE
+from shelf_jf import Client
+from shelf_index import status as inventory_status
+from settings import JELLYFIN
+from shelf_wait import SourceWatches, Reject
+from shelf_activity import Activity
+
+
+def write(path, data):
+    tmp = path.with_suffix(".pending")
+    with tmp.open("wb") as f:
+        f.write(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode())
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def ts():
+    return int(time.time())
+
+
+class State(SourceWatches):
+    def __init__(self, folder=PR):
+        self.jf = Client()
+        self.mutex = threading.RLock()
+        self.file = folder / "personal.json"
+        self.snapshot = folder / "library.json"
+        self.key = (folder / "access.key").read_text().strip()
+        if len(self.key) < 30:
+            raise ValueError("missing device credential")
+        self.current = read(self.file) if self.file.exists() else {"manual": {}, "jobs": {}}
+        self.activity = Activity(folder, write)
+        self.info = (
+            read(self.snapshot)
+            if self.snapshot.exists()
+            else dict(library={}, films=[], time="", blocked={}, following=[])
+        )
+        self.previews = {}
+        self.idx = catalog()
+        self.stamp = 0
+        self.ready = threading.Condition(self.mutex)
+        self.imports = []
+        self.pending = threading.Event()
+        self.scanlock = threading.Lock()
+        self.busy = False
+        self.error = "正在连接 Jellyfin" if JELLYFIN else ""
+        self.lastAttempt = 0
+        for j in self.current["jobs"].values():
+            if "parts" in j:
+                for p in self.members(j):
+                    if p["stage"] == "running":
+                        p.update(stage="queued", time=ts())
+                self.summarize(j)
+            elif j["stage"] == "running":
+                j["stage"] = "checking"
+                j["time"] = ts()
+        self.save()
+
+    def save(self):
+        write(self.file, self.current)
+
+    def scan(self):
+        with self.scanlock:
+            self.lastAttempt = ts()
+            try:
+                stamp = tuple(
+                    p.stat().st_mtime_ns
+                    for p in (
+                        DATA / "anime_metadata_v4.json",
+                        SITE / "catalog.js",
+                        DATA / "anime_catalog_enriched.json",
+                    )
+                )
+                idx = catalog() if stamp != self.stamp else self.idx
+                if not JELLYFIN:
+                    with self.mutex:
+                        self.idx = idx
+                        self.stamp = stamp
+                        self.info = dict(
+                            library={},
+                            films=[],
+                            time="",
+                            blocked={k: "未配置 Jellyfin" for k in idx},
+                            following=[],
+                        )
+                    return True
+                try:
+                    view = self.jf.load(idx)
+                except Exception:
+                    if self.jf.token:
+                        raise
+                    view = self.jf.load(idx)
+                unavailable = False
+                try:
+                    rows = tasks()
+                except Exception:
+                    rows = []
+                    unavailable = True
+                blocked, following = restrictions(idx, view["library"], rows)
+                view.update(blocked=blocked, following=following)
+                enrich(idx, view)
+                with self.mutex:
+                    self.idx = idx
+                    self.stamp = stamp
+                    self.info = view
+                    self.error = "夸克任务暂不可用" if unavailable else ""
+                    if DOWNLOADS:
+                        self.reconcile()
+                    if DOWNLOADS:
+                        self.advance_waits()
+                    write(self.snapshot, view)
+                    self.save()
+                return not unavailable
+            except Exception as e:
+                with self.mutex:
+                    self.error = str(e) if isinstance(e, Reject) else "Jellyfin 同步失败，保留上次结果"
+                print("scan", type(e).__name__, flush=True)
+                return False
+
+    def feed(self):
+        while True:
+            self.pending.clear()
+            self.busy = True
+            with self.mutex:
+                imports, self.imports = self.imports, []
+            for k, v in imports:
+                self.notify_library(k, v)
+            try:
+                self.scan()
+            finally:
+                self.busy = False
+            with self.mutex:
+                fast = any(
+                    j["stage"] in ("stored", "partial", "checking") and ts() - j["time"] < 180
+                    for j in self.current["jobs"].values()
+                )
+            self.pending.wait(12 if fast else 150)
+
+    def members(self, j):
+        return list(j["parts"].values()) if "parts" in j else [j]
+
+    def summarize(self, j):
+        if "parts" not in j:
+            return
+        rows = [p for p in self.members(j) if p["stage"] != "cancelled"]
+        states = {p["stage"] for p in rows}
+        if not states:
+            stage = "cancelled"
+        elif "running" in states:
+            stage = "running"
+        elif "queued" in states:
+            stage = "queued"
+        elif "checking" in states:
+            stage = "checking"
+        elif states <= set(("stored", "library", "current", "owned")):
+            stage = "library" if states == {"library"} else "stored"
+        elif len(states) == 1:
+            stage = next(iter(states))
+        else:
+            stage = (
+                "partial"
+                if states.intersection(("stored", "current", "owned", "library", "partial"))
+                else "failed"
+            )
+        j.update(stage=stage, time=max([p["time"] for p in rows] or [ts()]))
+        if stage not in ("queued", "running"):
+            j["ended"] = max([p.get("ended", 0) for p in rows] or [ts()])
+
+    def part_progress(self, k, j):
+        if "final" in j:
+            return j["final"]
+        if j["stage"] in ("queued", "cancelled"):
+            return {}
+        try:
+            path = k + (".e%d" % j["ep"] if j.get("single") else "") + ".json"
+            v = read(BASE / path)
+            if v["run"] != j.get("run"):
+                return {}
+            if ts() - v["updated"] > 4 or j["stage"] != "running":
+                v.update(rate=0, connections=0)
+            return {
+                t: v[t]
+                for t in (
+                    "started",
+                    "updated",
+                    "stage",
+                    "goal",
+                    "active",
+                    "failed",
+                    "absent",
+                    "done",
+                    "rate",
+                    "connections",
+                    "bytes",
+                    "total",
+                    "switched",
+                    "issues",
+                    "unpacked",
+                    "signatures",
+                    "files",
+                )
+                if t in v
+            }
+        except Exception:
+            return {}
+
+    def progress(self, k, j):
+        if "parts" not in j:
+            return self.part_progress(k, j)
+        out = dict(
+            goal=[],
+            active=[],
+            queued=[],
+            done=[],
+            failed=[],
+            absent=[],
+            items=[],
+            bytes=0,
+            total=0,
+            rate=0,
+            connections=0,
+        )
+        for p in sorted(self.members(j), key=lambda a: a["order"]):
+            stage = p["stage"]
+            ep = p["ep"]
+            if stage == "cancelled":
+                continue
+            v = self.part_progress(k, p)
+            out["goal"].append(ep)
+            unit = dict(
+                ep=ep,
+                stage=stage,
+                phase=v.get("stage", "probing"),
+                switches=v.get("switched", {}).get(str(ep), 0),
+                unpacked=ep in v.get("unpacked", []),
+                issue=v.get("issues", {}).get(str(ep)),
+            )
+            for t in ("rate", "connections", "bytes", "total"):
+                unit[t] = v.get(t, 0)
+                if stage == "running":
+                    out[t] += unit[t]
+            if stage == "queued":
+                out["queued"].append(ep)
+            elif stage == "running":
+                out["active"].append(ep)
+                out.setdefault("stage", unit["phase"])
+            elif stage in ("stored", "current", "owned", "library") or ep in v.get("done", []):
+                out["done"].append(ep)
+            elif stage == "nosource" or v.get("absent"):
+                out["absent"].append(ep)
+            elif stage != "checking":
+                out["failed"].append(ep)
+            out["items"].append(unit)
+        return out
+
+    def reconcile(self):
+        for k, j in list(self.current["jobs"].items()):
+            if k not in self.idx or j["stage"] == "cancelled":
+                continue
+            if "parts" in j:
+                seen = {e[0] for e in self.info["library"].get(k, {}).get("episodes", [])}
+                for p in self.members(j):
+                    if p["stage"] in ("queued", "running", "cancelled"):
+                        continue
+                    if p["ep"] in seen:
+                        p["stage"] = "library"
+                    elif p["stage"] == "library":
+                        p["stage"] = "unconfirmed"
+                self.summarize(j)
+            if j["stage"] in ("queued", "running"):
+                continue
+            x = self.idx[k]
+            l = self.info["library"].get(k, {})
+            if j["stage"] in ("checking", "owned", "stored", "library", "partial"):
+                v = self.progress(k, j)
+                goal = set(v.get("goal", []))
+                if not x["movie"]:
+                    if not l and goal:
+                        try:
+                            _, _, sn, off, p = layout(x, l)
+                            have = sorted(n - off for n in disk(p, sn) if n > off)
+                            if have:
+                                l = dict(
+                                    episodes=[],
+                                    count=0,
+                                    movie=False,
+                                    planned=x.get("ep") or 0,
+                                    total=0,
+                                    disk=have,
+                                    season=sn,
+                                    offset=off,
+                                )
+                                l["missing"] = missing(x, l)
+                                self.info["library"][k] = l
+                        except Exception:
+                            pass
+                    have = {row[0] for row in l.get("episodes", [])}
+                    if goal and goal <= have:
+                        j["stage"] = "library"
+                    elif j["stage"] == "library":
+                        j["stage"] = "unconfirmed"
+                    elif j["stage"] == "checking" and ts() - j["time"] > 600:
+                        j["stage"] = "unconfirmed"
+                elif l:
+                    j["stage"] = "library"
+                elif j["stage"] == "checking" and ts() - j["time"] > 600:
+                    j["stage"] = "unconfirmed"
+            if j["stage"] == "library" and j.get("ended"):
+                j.setdefault("indexed", max(0, ts() - j["ended"]))
+            if j.get("auto") and ts() >= j.get("next", 0) and not self.error:
+                if k in self.info["following"] or (
+                    x["st"] == "FINISHED" and not l.get("missing") and l
+                ):
+                    j["auto"] = False
+                    continue
+                j["next"] = ts() + 7200
+                try:
+                    self.enqueue(k, "download", j, automatic=True)
+                except Exception:
+                    pass
+
+    def prefs(self, req):
+        quality = req.get("quality", "auto")
+        group = req.get("group", "")
+        if (
+            quality not in ("auto", "1080", "4k")
+            or not isinstance(group, str)
+            or not re.fullmatch(r"[\w \u4e00-\u9fff.+&-]{0,32}", group)
+            or group.startswith("--")
+        ):
+            raise Reject("请检查画质或字幕组名称")
+        return dict(quality=quality, group=group.strip())
+
+    def cmd(self, k, x, j):
+        a = args(k, x) + [
+            "--shelf-mode",
+            j["mode"],
+            "--shelf-quality",
+            j["quality"],
+            "--shelf-run",
+            j["run"],
+        ]
+        if j["group"]:
+            a += ["--shelf-group", j["group"]]
+        if j.get("ep"):
+            a += ["--shelf-ep", str(j["ep"])]
+        return a
+
+    def enqueue(self, k, mode, req, automatic=False, source_retry=False):
+        if k not in self.idx:
+            raise Reject("该作品没有匹配的资源")
+        if self.error or not self.info["time"]:
+            raise Reject("请等待同步成功后再下载")
+        if k in self.info["blocked"]:
+            raise Reject(self.info["blocked"][k])
+        x = self.idx[k]
+        l = self.info["library"].get(k, {})
+        ep = req.get("ep", 0) if mode == "episode" else 0
+        if x["movie"] and (l or mode != "download"):
+            raise Reject("已在库中或类型不符")
+        if mode == "repair" and not l.get("missing"):
+            raise Reject("暂无可确认的缺集")
+        if mode == "episode":
+            if type(ep) != int or not 1 <= ep <= min(3000, x.get("ep") or 3000):
+                raise Reject("集号无效")
+            if ep in {e[0] for e in l.get("episodes", [])} | set(l.get("disk", [])):
+                raise Reject("本集已在库中")
+        if mode == "download" and k in self.info["following"]:
+            raise Reject("已在追更，可按缺集补齐")
+        if mode == "download" and l and x["st"] == "FINISHED" and not l.get("missing"):
+            raise Reject("本季已齐")
+        jobs = self.current["jobs"]
+        old = jobs.get(k, {})
+        busy = old.get("stage") in ("queued", "running")
+        if busy and (mode != "episode" or "parts" not in old):
+            raise Reject("该作品已有整季或单集任务")
+        if mode == "episode" and old.get("parts", {}).get(str(ep), {}).get("stage") in (
+            "running",
+            "queued",
+        ):
+            raise Reject("本集已提交，请勿重复下载")
+        if not busy and sum(v["stage"] in ("queued", "running") for v in jobs.values()) >= 15:
+            raise Reject("队列已有 15 项，请稍后再试")
+        link, name, sn, off, path = layout(x, l)
+        if mode == "episode" and ep + off in disk(path, sn):
+            raise Reject("本集已写入 NAS，等待 Jellyfin 索引")
+        dest = hashlib.sha256(json.dumps((name, sn)).encode()).hexdigest()
+        if any(
+            q != k and j.get("dest") == dest and j["stage"] in ("queued", "running")
+            for q, j in jobs.items()
+        ):
+            raise Reject("该目录已有相同任务")
+        follow = bool(
+            (old.get("auto") or mode == "download" and req.get("auto") is True)
+            and not x["movie"]
+            and x["st"] == "RELEASING"
+            and k not in self.info["following"]
+        )
+        if req.get("seriesOnly") is True and (follow or k in self.current.get("waiting", {})):
+            raise Reject("该条目已有追更或等待任务")
+        meta = dict(
+            seriesOnly=req.get("seriesOnly") is True,
+            sourceRetry=source_retry,
+            stage="queued",
+            time=ts(),
+            submitted=ts(),
+            order=time.time_ns(),
+            dest=dest,
+            linkhash=hashlib.sha256(link.encode()).hexdigest(),
+            run=secrets.token_hex(8),
+            ep=ep,
+            mode=mode,
+            auto=follow,
+            next=ts() + 7200,
+            **self.prefs(req),
+        )
+        if mode == "episode":
+            if busy and (old["dest"] != dest or old["linkhash"] != meta["linkhash"]):
+                raise Reject("片源或目标目录已变化，请刷新")
+            keep = busy or (
+                old.get("stage") in ("partial", "stored", "failed", "nosource")
+                and ts() - old.get("time", 0) < 1800
+            )
+            parts = old.get("parts", {}) if keep else {}
+            parts[str(ep)] = {**meta, "single": True}
+            jobs[k] = {**meta, "parts": parts}
+            self.summarize(jobs[k])
+        else:
+            jobs[k] = meta
+        self.ready.notify_all()
+
+    def do(self, k, job):
+        if self.error or not self.info["time"]:
+            if not self.scan():
+                return "unavailable"
+        elif ts() - self.lastAttempt > 60:
+            self.pending.set()
+        with self.mutex:
+            x = self.idx[k]
+            l = self.info["library"].get(k, {})
+            if k in self.info["blocked"]:
+                return "conflict"
+            if x["movie"] and l:
+                return "library"
+            if job["mode"] == "download" and k in self.info["following"]:
+                return "following"
+        link, name, sn, _, _ = layout(x, l)
+        if (
+            hashlib.sha256(link.encode()).hexdigest() != job["linkhash"]
+            or hashlib.sha256(json.dumps((name, sn)).encode()).hexdigest() != job["dest"]
+        ):
+            return "conflict"
+        p = subprocess.run(
+            self.cmd(k, x, job),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+        )
+        result = re.findall("^SHELF_RESULT=([a-z_]+)$", p.stdout, re.M)
+        if p.returncode == 0 and result:
+            return result[-1]
+        return "failed"
+
+    def next_job(self):
+        # An entire season already has its own two-file pool and takes both slots.
+        waiting = []
+        occupied = 0
+        for k, j in self.current["jobs"].items():
+            for p in self.members(j):
+                slots = 1 if p.get("single") else 2
+                if p["stage"] == "running":
+                    occupied += slots
+                elif p["stage"] == "queued":
+                    waiting.append((p.get("order", p["time"] * 10**9), k, slots, p))
+        if not waiting:
+            return None
+        _, k, slots, p = min(waiting, key=lambda r: r[0])
+        if occupied + slots > 2:
+            return None
+        return k, p
+
+    def notify_library(self, k, v):
+        try:
+            with self.scanlock:
+                x = self.idx[k]
+                if x["movie"]:
+                    return
+                _, name, sn, off, path = layout(x, self.info["library"].get(k, {}))
+                actual = disk(path, sn)
+                files = [
+                    actual[n + off]
+                    for n in v["done"]
+                    if n + off in actual and not actual[n + off].is_symlink()
+                ]
+                self.jf.refresh_import(x["tid"], sn, name, files)
+        except Exception as e:
+            print("import refresh", type(e).__name__, flush=True)
+
+    def work(self):
+        while True:
+            with self.ready:
+                task = self.next_job()
+                while not task:
+                    self.ready.wait()
+                    task = self.next_job()
+                k, p = task
+                p.update(stage="running", dispatch=ts(), time=ts())
+                self.summarize(self.current["jobs"][k])
+                self.save()
+            try:
+                status = self.do(k, p)
+            except Exception as e:
+                print("job", type(e).__name__, flush=True)
+                status = "failed"
+            with self.ready:
+                p.update(stage=status, time=ts(), ended=ts())
+                v = self.part_progress(k, p)
+                if p.get("single"):
+                    p["final"] = v
+                self.after_source_job(k, p, v)
+                if v.get("started"):
+                    p["startup"] = max(0, v["started"] - p.get("submitted", v["started"]))
+                self.summarize(self.current["jobs"][k])
+                self.save()
+                self.ready.notify_all()
+                if status in ("stored", "partial") and v.get("done"):
+                    self.imports.append((k, v))
+                self.pending.set()
+
+    def cancel(self, k, req):
+        j = self.current["jobs"].get(k, {})
+        if "parts" in j:
+            ep = req.get("ep")
+            if type(ep) != int or str(ep) not in j["parts"]:
+                raise Reject("请指定要撤回的集数")
+            p = j["parts"][str(ep)]
+        else:
+            if req.get("ep"):
+                raise Reject("任务已更新，请刷新")
+            p = j
+        if p.get("stage") != "queued":
+            raise Reject("任务已开始，无法从队列撤回")
+        p.update(stage="cancelled", time=ts())
+        if p is j:
+            j["auto"] = False
+        self.summarize(j)
+        self.ready.notify_all()
+
+    def action(self, req):
+        if (
+            not isinstance(req, dict)
+            or not isinstance(req.get("key"), str)
+            or not secrets.compare_digest(req["key"].encode(), self.key.encode())
+        ):
+            return 401, {"error": "请先连接个人片库"}
+        act = req.get("action")
+        if act not in ("sync", "activity", "watch", "status") and not DOWNLOADS:
+            raise Reject("本机未启用下载")
+        with self.mutex:
+            if act == "activity":
+                return 200, self.activity.handle(req, self.idx)
+            if act == "sync":
+                if not self.busy and ts() - self.lastAttempt > 10:
+                    self.pending.set()
+            elif act in (
+                "sourceAdd",
+                "sourceDrop",
+                "waitStart",
+                "waitPause",
+                "waitResume",
+                "waitStop",
+                "waitAuto",
+            ):
+                k = req.get("id")
+                if not isinstance(k, str) or k not in self.idx:
+                    raise Reject("未找到该作品")
+                self.change_source(k, act, req)
+                self.save()
+            elif act in ("watch", "download", "repair", "episode", "cancel", "preview", "unfollow"):
+                k = req.get("id")
+                if not isinstance(k, str) or (k not in self.idx and k not in self.info["library"]):
+                    raise Reject("未找到该作品")
+                if act == "watch":
+                    if type(req.get("value")) != bool:
+                        raise Reject("无效标记")
+                    if req["value"]:
+                        self.current["manual"][k] = ts()
+                    else:
+                        self.current["manual"].pop(k, None)
+                elif act == "unfollow":
+                    if k in self.current["jobs"]:
+                        self.current["jobs"][k]["auto"] = False
+                elif act == "preview":
+                    if k not in self.idx or k in self.info["blocked"]:
+                        raise Reject("资源尚未确认")
+                    self.preview(k, req)
+                elif act != "cancel":
+                    self.enqueue(k, act, req)
+                else:
+                    self.cancel(k, req)
+                self.save()
+            elif act != "status":
+                raise Reject("不支持此操作")
+            jobs = {}
+            for k, j in self.current["jobs"].items():
+                jobs[k] = {
+                    t: j[t]
+                    for t in (
+                        "stage",
+                        "after",
+                        "time",
+                        "mode",
+                        "ep",
+                        "auto",
+                        "next",
+                        "startup",
+                        "indexed",
+                    )
+                    if t in j
+                }
+                if re.fullmatch(r"[0-9]{1,9}", k):
+                    jobs[k]["progress"] = {
+                        a: v for a, v in self.progress(k, j).items() if a != "signatures"
+                    }
+            try:
+                cron = read(BASE / "cron.json")
+                if ts() - cron.get("updated", 0) > 5:
+                    cron = {}
+            except Exception:
+                cron = {}
+            lib = {
+                k: {t: v for t, v in l.items() if t != "folder"}
+                for k, l in self.info["library"].items()
+            }
+            return 200, {
+                **self.info,
+                "jellyfin": bool(JELLYFIN),
+                "downloads": DOWNLOADS,
+                "inventory": inventory_status(),
+                "library": lib,
+                "manual": self.current["manual"].copy(),
+                "jobs": jobs,
+                "cron": cron,
+                "backups": self.source_rows(),
+                "waiting": self.waiting_rows(),
+                "preview": {
+                    k: {a: b for a, b in v.items() if a != "signatures"}
+                    for k, v in self.previews.items()
+                    if ts() - v["stamp"] < 2700
+                },
+                "error": self.error,
+                "busy": self.busy or self.pending.is_set(),
+                "now": ts(),
+            }

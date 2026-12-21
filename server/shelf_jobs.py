@@ -1,0 +1,126 @@
+from shelf_match import *
+import sys, subprocess, os
+from download_guard import canonical_name, ensure_allowed, owned_seasons, requested_season
+
+
+def tasks():
+    if not DOWNLOADS:
+        return []
+    rows = json.loads(
+        subprocess.check_output(
+            ["docker", "exec", CONTAINER, "python3", "/app/config/qsync_api.py", "listtasks"],
+            stderr=subprocess.DEVNULL,
+            timeout=25,
+        )
+    )
+    return [
+        (
+            norm(Path(i["savepath"]).parent.name),
+            int(m[1]),
+            share((i.get("shareurl") or "").split("#")[0]),
+        )
+        for i in rows
+        if (not i.get("enddate") or i["enddate"] >= datetime.date.today().isoformat())
+        and os.getenv("FANYU_QUARK_CATEGORY", "/动漫/") in i.get("savepath", "")
+        and (m := re.search("Season ([0-9]+)/*$", i.get("savepath", "")))
+    ]
+
+
+def target(x):
+    if not DOWNLOADS:
+        raise ValueError("本机未启用下载")
+    if x.get("infoOnly"):
+        raise ValueError("分篇或特别篇，仅展示资料和片源")
+    if not x["candidates"]:
+        raise ValueError("没有可用的夸克资源")
+    link = x["candidates"][0]["quark"]
+    if not share(link):
+        raise ValueError("资源链接需要核对")
+    movie = x["movie"]
+    if not x["tid"] or not x.get("conf") or x["conf"] < 0.6:
+        raise ValueError("作品身份待核对")
+    if not movie and (x["sn"] == 0 or x["fmt"] in ("MOVIE", "SPECIAL", "MUSIC", "OVA")):
+        raise ValueError("特别篇或版本需要核对")
+    if movie and x["fmt"] in ("TV", "TV_SHORT", "ONA", "WEB") and (x.get("ep") or 0) > 1:
+        raise ValueError("电影与剧集标记冲突")
+    if not movie and x["first"] > 1 and x["sourceSn"] < 2 and re.search("部分|篇|半|Part|part", x["n"]):
+        raise ValueError("分篇集号需要核对")
+    if not movie and x["season"] < 1:
+        raise ValueError("季号待核对")
+    if x.get("date") and x["date"][:10] > datetime.date.today().isoformat():
+        raise ValueError("尚未播出")
+    if movie:
+        name = x["n"].replace("/", "／").replace("\\", "＼").strip()
+        if re.fullmatch(r"[12][0-9]{3}", x.get("year", "")):
+            name += " (" + x["year"] + ")"
+        season = None
+    else:
+        season = x["season"]
+        try:
+            requested_season(x["candidates"][0]["name"], season)
+        except ValueError:
+            raise ValueError("资源标题与季号有冲突")
+        name = canonical_name(x["candidates"][0]["name"], link, TV)
+    if (
+        name in ("", ".", "..")
+        or name.startswith("-")
+        or re.search(r"[/\\\x00-\x1f]", name)
+        or len(name.encode()) > 203
+    ):
+        raise ValueError("目录名不明确")
+    try:
+        ensure_allowed(name, season, link)
+    except ValueError:
+        raise ValueError("该作品或季度已暂停下载")
+    return link, name, season
+
+
+def active(x, rows):
+    if x["movie"]:
+        return False
+    codes = {share(i["quark"]) for i in x["candidates"]}
+    titles = {
+        norm(
+            re.sub(
+                r"\s*(?:第\s*[一二三四五六七八九十百零两\d]+\s*[季期]|Season\s*\d+|S\d+)\s*$",
+                "",
+                n,
+                flags=re.I,
+            )
+        )
+        for n in [x["n"], *x["alt"]]
+    }
+    return any(sn == x.get("season") and (code in codes or title in titles) for title, sn, code in rows)
+
+
+def on_disk(name, season):
+    if season:
+        return season in owned_seasons(TV, name)
+    path = MOV / name
+    return path.exists() and any(
+        p.is_file()
+        and p.suffix.lower() in (".mp4", ".mkv", ".avi", ".mov", ".m4v", ".ts")
+        and p.stat().st_size
+        for p in path.iterdir()
+    )
+
+
+def args(k, x):
+    link, name, sn = target(x)
+    a = [sys.executable, CTL, "autodl", "--link", link, "--shelf-id", k]
+    if sn:
+        a += ["--season", str(sn)]
+    return a
+
+
+def restrictions(idx, owned, rows):
+    blocked = {}
+    following = []
+    for k, x in idx.items():
+        if active(x, rows):
+            following.append(k)
+        try:
+            target(x)
+        except ValueError as exc:
+            blocked[k] = str(exc)[:40]
+    return blocked, following

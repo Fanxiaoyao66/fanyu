@@ -1,0 +1,539 @@
+(()=>{
+const remote=location.protocol==='https:'
+let key=remote?'session':''
+if(remote){
+ if(location.hash)history.replaceState(null,'',location.pathname+location.search)
+ window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
+ window.addEventListener('storage',e=>{if(e.key==='fanyu.signedout')location.replace('/login')})
+}
+if(!remote)try{
+ const token=new URLSearchParams(location.hash.slice(1)).get('access')
+ if(token){key=token;history.replaceState(null,'',location.pathname+location.search)}
+ else key=localStorage.getItem('fanyu.access')||''
+}catch{}
+window.createShelfTools=function({$,esc,icon,byid,items,render,show,present,toast,refreshSeries,activity}){
+ let state=null,panel=false,active='watched',q='',cur=null,lastError='',poll,ticket=0,sending=false
+ const output={switching:'正在切换片源',current:'已是最新',nosource:'片源暂缺',partial:'部分完成',probing:'正在核对片源',saving:'夸克转存中',downloading:'正在下载',verifying:'校验文件中',extracting:'正在解压',subtitles:'正在匹配字幕',queued:'已排队',running:'正在处理',checking:'待核对入库',stored:'已下载至 NAS',owned:'已在 NAS 上',library:'已入库',expired:'分享失效或不可用',ambiguous:'未确认目标版本',conflict:'资源或目录有冲突',unavailable:'暂时无法同步',unconfirmed:'未确认下载成功',space:'NAS 可用空间不足',failed:'下载失败',cancelled:'已撤回',denied:'资源校验失败',following:'夸克追更中'}
+ const pending=j=>['queued','running','checking','following','owned','stored'].includes(j?.stage)
+ const item=id=>state?.library[id],manual=id=>!!state?.manual[id],seen=id=>!!(manual(id)||item(id)?.done)
+ function match(x,mode){
+  if(!state)return false
+  const id=x.id,v=item(id)
+  return {seen:seen(id),unseen:!seen(id),start:!seen(id)&&v?.start,own:!!v,missing:!v,gaps:!!v?.missing?.length,manual:manual(id),jobs:!!state.jobs[id]}[mode]
+ }
+ function request(action,body){
+  const headers={'Content-Type':'application/json'}
+  if(!remote)headers['X-Shelf-Key']=key
+  return fetch('/api/personal',{method:'POST',headers,cache:'no-store',keepalive:action==='activity',body:JSON.stringify({...body,action}),signal:AbortSignal.timeout(14000)})
+ }
+ async function browse(body){
+  if(!key||!state)throw Error('未连接')
+  const which=key,r=await request('activity',body)
+  if(which!==key)throw Error('连接状态已变更')
+  if(r.status===401){
+   activity?.detach();state=null
+   if(remote){key='';location.replace('/login')}
+  }
+  if(!r.ok)throw Error('个人记录暂时无法同步')
+  return r.json()
+ }
+ async function api(action,body={}){
+  const n=++ticket
+  const r=await request(action,body)
+  if(remote&&r.status===401){key='';state=null;location.replace('/login');return false}
+  const data=await r.json()
+  if(n!==ticket)return false
+  if(r.status===401){state=null;activity?.detach();throw Error('连接码无效，请使用个人入口重新连接。')}
+  if(!r.ok)throw Error(data.error||'未能连接番屿')
+  const first=!state
+  state=data;lastError='';if(first||action==='sync')activity?.link();return true
+ }
+ function showError(e){lastError=e.name==='TimeoutError'||e.name==='TypeError'?'连接 NAS 失败，稍后将重试。':e.message}
+ function status(k){
+  if(!state)return ''
+  const l=item(k),j=state.jobs[k]
+  if(j?.stage==='running')return j.progress?.rate?speed(j.progress.rate):'正在处理'
+  if(j?.stage==='queued')return '已排队'
+  if(l?.missing?.length)return '缺 '+l.missing.length+' 集'
+  if(seen(k))return '看过'
+  if(l?.start)return l.movie?'在看':'在看 '+l.count+'/'+l.total
+  if(l)return '已入库'
+  if(j&&j.stage!=='cancelled')return output[j.stage]||'待核对'
+  if(state.following.includes(String(k)))return '追更中'
+  return ''
+ }
+ function badge(id){
+  let t=status(id)
+  return t?'<span class="watchtag '+(seen(id)?'done':'')+'">'+icon(seen(id)?'eye':item(id)?'library':'download')+esc(t)+'</span>':''
+ }
+ function paint(){
+  const button=$('account')
+  button.classList.toggle('linked',!!state)
+  button.title=state?'查看观看记录和下载队列':'连接个人片库'
+  let tray=$('liveTransfer')
+  const entries=Object.entries(state?.jobs||{}).filter(([,v])=>v.stage==='running'||v.stage==='queued')
+  const live=entries.find(([k,j])=>j.stage==='running')||entries[0]
+  const c=state?.cron
+  if(live||c?.name){
+   if(!tray){tray=document.createElement('button');tray.id='liveTransfer';tray.dataset.account='jobs';document.body.appendChild(tray)}
+   const rate=(c?.rate||0)+entries.reduce((sum,[,j])=>sum+(j.progress?.rate||0),0)
+   const name=entries.filter(([,j])=>j.stage==='running').length>1?'多部作品下载中':live?byid.get(+live[0])?.n||'番屿下载':c.name
+   const v=live?.[1]?.progress||c||{}
+   let text=rate?speed(rate):live?.[1].stage==='queued'?'排队中':output[v.stage]||'处理中'
+   tray.innerHTML=icon('download')+'<span>'+esc(name)+'</span><b>'+esc(text)+'</b>'+(v.total?'<progress max="100" value="'+Math.min(100,(v.bytes||0)*100/v.total)+'"></progress>':'')
+   tray.title='查看下载任务'
+  }else tray?.remove()
+  const selector=$('f-watch')
+  if(selector)selector.disabled=!state
+  for(const el of document.querySelectorAll('.card .openCard,.profile #profileArt')){
+   const id=el.dataset.open||cur?.id
+   const cover=el.querySelector('.cover')
+   if(cover){cover.querySelector('.watchtag')?.remove();cover.insertAdjacentHTML('beforeend',badge(id))}
+  }
+  const hero=$('slide').querySelector('[data-open]')?.dataset.open
+  const target=$('slide').querySelector('.heroActions')
+  if(target){
+   target.querySelector('.heroSeen')?.remove()
+   if(state&&hero&&seen(hero))target.insertAdjacentHTML('beforeend','<span class="heroSeen">'+icon('eye')+'看过</span>')
+  }
+ }
+ function markBtn(k){
+  if(item(k)?.done&&!manual(k))return '<span class="sourceChecked">'+icon('eye')+'Jellyfin 已看过</span>'
+  return '<button class="markBtn '+(manual(k)?'marked':'')+'" data-watch="'+k+'">'+icon('eye')+(manual(k)?'取消手动标记':'标记看过')+'</button>'
+ }
+ const taps=new Map()
+ function flagSubmit(button){
+  button.disabled=true
+  button.querySelector('span').textContent='提交中'
+  button.className='epCell loading'
+ }
+ function episodeError(message){
+  const box=$('personal')||$('mineState')
+  if(!box)return toast(message)
+  box.querySelector('.episodeError')?.remove()
+  const el=document.createElement('small');el.className='episodeError actionError';el.textContent=message
+  box.prepend(el)
+ }
+ async function submitEpisode(b,id,ep,drop=false){
+  const ref=id+'-'+ep
+  if(!key||taps.has(ref)||b.disabled)return
+  const session=key
+  const prefs={...settings(id)}
+  taps.set(ref,true)
+  if(drop){b.disabled=true;b.textContent='撤回中'}else flagSubmit(b)
+  clearTimeout(poll)
+  let error=''
+  try{
+   const response=await request(drop?'cancel':'episode',drop?{id,ep}:{id,ep,...prefs})
+   if(session!==key)return
+   if(remote&&response.status===401){key='';location.replace('/login');return}
+   const data=await response.json()
+   if(!response.ok)throw Error(data.error||'提交失败，请重试')
+   // Requests can finish out of order. Reconcile once the last reply arrives.
+   if(taps.size===1&&!sending){state=data;lastError=''}
+  }catch(e){
+   error=e.name==='TimeoutError'||e.name==='TypeError'?'未收到确认，正在核对任务':e.message
+  }finally{
+   taps.delete(ref)
+   if(key&&session===key){
+    if(error)tapErrors.push('第 '+ep+' 集 · '+error)
+    if(!taps.size){
+     repaint()
+     if(!sending)await run('status')
+     else later()
+     if(tapErrors.length)episodeError(tapErrors.splice(0).join(' / '))
+    }
+   }
+  }
+ }
+ const tapErrors=[]
+ function episodeProgress(j,id){
+  const v=j.progress,rows=v.items
+  const active=rows.filter(p=>p.stage==='running'),waiting=rows.filter(p=>p.stage==='queued')
+  let html='<div class="dlLive unitJobs"><div class="dlHeader"><strong>单集下载</strong><small>'+[active.length?'处理中 '+active.length:'',waiting.length?'排队 '+waiting.length:'',v.done?.length?'完成 '+v.done.length:'',v.failed?.length?'失败 '+v.failed.length:''].filter(Boolean).join(' · ')+'</small></div>'
+  for(const p of active){
+   const pct=p.total>0?Math.min(100,100*p.bytes/p.total):0
+   const phase=output[p.phase]||'准备中'
+   html+='<div class="unitRow"><div class="dlHeader"><b>第 '+p.ep+' 集 · '+esc(phase)+'</b><strong>'+(p.rate?speed(p.rate):'')+'</strong></div>'
+   if(p.total)html+='<progress value="'+pct+'" max="100"></progress><div class="dlMeta"><span>'+pct.toFixed(1)+'% · '+size(p.bytes)+' / '+size(p.total)+'</span><span>'+(p.rate&&p.total>p.bytes?'约剩 '+duration(Math.ceil((p.total-p.bytes)/p.rate)):'')+'</span></div>'
+   html+='</div>'
+  }
+  if(waiting.length)html+='<div class="unitQueue">'+waiting.map(p=>'<button class="textbtn" data-unqueue="'+p.ep+'" data-id="'+id+'">第 '+p.ep+' 集 · 撤回</button>').join('')+'</div>'
+  for(const [field,label] of [['stored','已写入 NAS，等待索引'],['current','NAS 已有'],['owned','NAS 已有'],['checking','核对中'],['library','已入库']]){
+   const list=rows.filter(p=>p.stage===field).map(p=>p.ep).sort((a,b)=>a-b)
+   if(list.length)html+='<small>第 '+short(list)+' 集 · '+label+'</small>'
+  }
+  for(const p of rows.filter(p=>v.failed?.includes(p.ep)||v.absent?.includes(p.ep)))html+='<small class="actionError">第 '+p.ep+' 集 · '+esc(output[p.stage]||'下载未完成')+'，可单独重试</small>'
+  for(const p of rows){
+   if(p.switches)html+='<small>第 '+p.ep+' 集 · 已换源 '+p.switches+' 次</small>'
+   if(p.unpacked)html+='<small>第 '+p.ep+' 集 · 解压与视频校验通过</small>'
+   if(p.issue==='archive')html+='<small class="actionError">第 '+p.ep+' 集 · 压缩包未通过校验，请检查密码或更换片源。</small>'
+  }
+  return html+'</div>'
+ }
+
+ const prefs={}
+ const settings=id=>prefs[id]||(prefs[id]={quality:'auto',group:'',auto:false})
+ const size=b=>b>=1e9?(b/1e9).toFixed(2)+' GB':(b/1e6).toFixed(1)+' MB'
+ const speed=r=>r>=1e6?(r/1e6).toFixed(1)+' MB/s':Math.round((r||0)/1000)+' KB/s'
+ const duration=s=>s>=3600?Math.floor(s/3600)+' 小时 '+Math.floor(s/60%60)+' 分':s>=60?Math.floor(s/60)+' 分 '+s%60+' 秒':s+' 秒'
+ const short=ns=>{
+  let a=[];for(let n of ns){let v=a.at(-1);if(v&&v[1]+1===n)v[1]=n;else a.push([n,n])}
+  return a.map(([x,y])=>x===y?x:x+'–'+y).join('、')
+ }
+ function progress(j,id){
+  if(!j||j.stage==='cancelled')return ''
+  if(j.progress?.items?.length)return episodeProgress(j,id)
+  const v=j.progress||{},r=v.rate||0,b=v.bytes||0,t=v.total||0,a=v.active||[],live=j.stage==='running',done=v.done||[]
+  const pct=t?Math.min(100,100*b/t):0
+  const stage=live?(output[v.stage]||'核对任务中'):output[j.stage]||'待核对'
+  const follow=j.auto?'<span class="tagFollow">自动追更 · 每 2 小时</span>':''
+  let text=live&&a.length?' · 第 '+a.join('、')+' 集':''
+  if(j.stage==='queued')text=' · 等待空闲下载位'
+  let info='<div class="dlHeader"><strong>'+esc(stage+text)+'</strong>'+follow+(live?'<b>'+speed(r)+'</b>':'')+'</div>'
+  if(t&&live){
+   info+='<progress max="100" value="'+pct+'"></progress><div class="dlMeta"><span>'+pct.toFixed(1)+'% · '+size(b)+' / '+size(t)+'</span><span>'+(v.connections?v.connections+' 路 · ':'')+(r>0&&t>b?'约剩 '+duration(Math.ceil((t-b)/r)):'已完成 '+done.length+' / '+v.goal.length)+'</span></div>'
+  }
+  if(v.absent?.length)info+='<small>上次未找到第 '+short(v.absent)+' 集的可用片源</small>'
+  const switched=Object.keys(v.switched||{}).map(Number)
+  if(switched.length)info+='<small>已切换片源 · 第 '+short(switched)+' 集</small>'
+  if(v.unpacked?.length)info+='<small>解压与视频校验通过 · 第 '+short([...v.unpacked].sort((a,b)=>a-b))+' 集</small>'
+  const rejected=Object.keys(v.issues||{}).filter(k=>v.issues[k]==='archive').map(Number)
+  if(rejected.length)info+='<small class="actionError">第 '+short(rejected)+' 集压缩包未通过校验，请检查密码或更换片源。</small>'
+  if(v.failed?.length)info+='<small>第 '+short(v.failed)+' 集未完成，可单独重试</small>'
+  if(j.stage==='stored')info+='<small>文件已写入，等待 Jellyfin 索引</small>'
+  if(j.startup!=null)info+='<small>开始传输用时 '+duration(j.startup)+(j.indexed!=null?' · 写入后 '+duration(j.indexed)+' 确认入库':'')+'</small>'
+  return '<div class="dlLive">'+info+'</div>'
+ }
+const editing=new Set(),drafts=new Map(),inspected=new Set()
+ const health={ok:'已匹配',expired:'分享失效',unavailable:'暂时无法访问',mismatch:'未匹配到本作品或季号',blocked:'已暂停'}
+ const waitLabel={waiting:'等待补源',checking:'正在检查',paused:'已暂停',unavailable:'检查未完成',expired:'分享失效',ready:'发现新候选',need_new:'等待新版本',queued:'已提交补集',blocked:'暂时无法补集'}
+ function waiting(id,w){
+  const stage=w.paused?'已暂停':waitLabel[w.status]||'等待补源'
+  const act=(a,t)=>'<button class="textbtn" data-wait="'+a+'" data-id="'+id+'">'+t+'</button>'
+  const next=w.paused?'':w.next>state.now?' · 约 '+Math.ceil((w.next-state.now)/60)+' 分钟后检查':' · 即将检查'
+  return '<div class="waitBar"><div><b>'+esc(stage)+'</b> <span>第 '+esc(short(w.episodes))+' 集</span></div><small>'+(w.auto?'有源自动补齐':'只检查，不下载')+next+'</small><div class="srcActions">'+act('waitAuto',w.auto?'改为只检查':'开启自动补齐')+act(w.paused?'waitResume':'waitPause',w.paused?'恢复检查':'暂停检查')+act('waitStop','取消等待')+'</div></div>'
+ }
+ function sources(x,p,film,busy,missing){
+  const id=String(x.id),w=state.waiting?.[id],extra=state.backups?.[id]||[],info=state.preview?.[id]
+  const report=info?.sources||[]
+  const noSource=!!p?.available&&(film?!p.available.length:missing.length?missing.some(n=>!p.available.includes(n)):!item(id)&&x.st==='FINISHED'&&x.ep>p.available.length)
+  let html='<div class="srcBox">'
+  if(p?.available){
+   const here=item(id),completed=state.jobs[id]?.progress
+   const existing=new Set([...(here?.disk||[]),...(here?.episodes||[]).map(r=>r[0]),...(['stored','partial','running'].includes(state.jobs[id]?.stage)?completed?.done||[]:[])])
+   const pending=p.available.filter(n=>!existing.has(n))
+   const arc=pending.filter(n=>p.archiveEpisodes?.includes(n)),direct=pending.filter(n=>!arc.includes(n))
+   const versions=pending.filter(n=>p.alternatives?.[n]>1).length
+   const estimate=p.episodeSizes?pending.reduce((sum,n)=>sum+(p.episodeSizes[n]||0),0):p.size
+   if(p.available.length)html+='<div class="srcFacts">'+(direct.length?'<span class="direct">可直接下载 '+(film?'影片':esc(short(direct)))+'</span>':'')+(arc.length?'<span class="packed">压缩包待验证 '+esc(short(arc))+'</span>':'')+'</div><small class="pvText">'+(film?'':'已匹配 '+p.available.length+' 集 · ')+'预计新增 '+size(estimate)+(versions?(film?' · 可自动换源':' · '+versions+' 集有备选'):'')+'</small>'
+   else html+='<small class="actionError">'+esc(health[p.sourceState]||'当前无可用片源')+'</small>'
+   if(arc.length)html+='<small>压缩包只经 7-Zip 提取并校验视频，不运行 EXE。校验失败会尝试其他候选。</small>'
+   if(p.releases?.length)html+='<small class="releaseNames">'+esc(p.releases.join(' / '))+'</small>'
+  }
+  if(!busy||extra.length||report.length){
+   const expanded=editing.has(id)
+   html+='<div class="srcActions">'+(!busy?'<button class="textbtn" data-edit-source="'+id+'" aria-expanded="'+expanded+'">'+(expanded?'收起添加框':'＋ 添加备用片源')+'</button>':'')
+   if(!w&&noSource&&!busy)html+='<button class="textbtn" data-wait="waitStart" data-id="'+id+'">等待补源（只检查）</button>'
+   html+='</div>'
+   if(expanded&&!busy)html+='<div class="srcForm"><input type="text" id="sourceURL" data-source-input="'+id+'" autocomplete="off" spellcheck="false" aria-label="夸克分享链接" placeholder="粘贴夸克分享链接或分享文字" maxlength="1200" value="'+esc(drafts.get(id)||'')+'"><button class="nasBtn" data-add-source="'+id+'">添加并核对</button></div><small>仅绑定当前'+(film?'影片':'季度')+'，最多 6 条。核对链接不发起下载。</small>'
+   const rows=report.filter(r=>!r.extra)
+   for(const key of extra)rows.push(report.find(r=>r.ref===key)||{ref:key,extra:true})
+   if(extra.length||rows.length>1||rows.some(r=>r.status!=='ok')){
+    let i=0,j=0
+    for(const r of rows){
+     const name=r.extra?'备用源 '+(++i):'默认源'+(rows.filter(a=>!a.extra).length>1?' '+(++j):'')
+     const result=r.status==='ok'?(film?'影片已匹配':'第 '+short(r.episodes)+' 集'):(health[r.status]|| (info?.loading?'核对中':'待核对'))
+     html+='<div class="srcRow"><b>'+name+'</b><small>'+esc(result)+'</small>'+(r.extra&&!busy?'<button class="textbtn" data-remove-source="'+esc(r.ref)+'" data-id="'+id+'">移除</button>':'')+'</div>'
+    }
+   }
+  }
+  if(w)html+=waiting(id,w)
+  return html+'</div>'
+ }
+ function addSource(id){
+  const input=$('sourceURL'),text=input?.value.trim()||''
+  const match=text.match(/https:\/\/pan\.quark\.cn\/s\/[A-Za-z0-9]{12}(?![A-Za-z0-9])\/?(?:\?pwd=[A-Za-z0-9]{4,12})?(?:#\/list\/share\/[A-Za-z0-9_-]{1,64})?/)
+  if(!match)return episodeError('请粘贴有效的夸克分享链接')
+  let url=match[0]
+  const pass=text.match(/(?:提取码|访问码)[：:\s]+([a-zA-Z0-9]{4,12})\b/)
+  if(pass&&!url.includes('?pwd='))url=url.replace(/(?=#|$)/,'?pwd='+pass[1])
+  input.blur()
+  const pref=settings(id)
+  const data={id,url,quality:pref.quality,group:pref.group}
+  if(new TextEncoder().encode(JSON.stringify({action:'sourceAdd',...data})).length>300)delete data.group
+  run('sourceAdd',data)
+ }
+
+ function episodes(x,l,p,j,ok){
+  if(l?.movie||x.fmt==='MOVIE'||x.ids[3]?.startsWith('movie/'))return ''
+  const map=new Map((l?.episodes||[]).map(r=>[r[0],r])),nas=new Set(l?.disk||[]),gaps=new Set(l?.missing||[]),avail=new Set(p?.available||[])
+  const v=j?.progress||{},sending=new Set(j?.stage==='running'?v.active:[])
+  const units=new Map((v.items||[]).map(a=>[a.ep,a]))
+  const reserved=new Set([...(v.queued||[]),...(j?.stage==='queued'&&!v.items&&j.ep?[j.ep]:[])])
+  for(let n of v.done||[])if(['stored','partial','running','checking'].includes(j?.stage))nas.add(n)
+  const count=Math.min(3000,Math.max(l?.planned||x.ep||0,0,...map.keys(),...nas,...avail,...units.keys()))
+  if(!count)return ''
+  let html='',failed=new Set([...(v.failed||[]),...(v.absent||[])])
+  const review=!!l?.mixed,packed=new Set(p?.archiveEpisodes||[]),wait=state.waiting?.[x.id],expired=p?.sourceState==='expired'||(!p&&j?.stage==='expired')
+  const pendingSource=new Set(wait?.episodes||[])
+  for(let n=1;n<=count;n++){
+   let e=map.get(n),label='',cls='',play=false
+   if(e){label=e[2]?'已看':e[3]?e[3]+'%':'已入库';cls=e[2]?'played':e[3]?'watching':'in'}
+   else if(nas.has(n)){label='待索引';cls='stored'}
+   else if(taps.has(x.id+'-'+n)){label='提交中';cls='loading'}
+   else if(reserved.has(n)){label='排队中';cls='waiting'}
+   else if(sending.has(n)){
+    const u=units.get(n)
+    label=u?.phase==='verifying'?'校验中':u?.phase==='saving'?'转存中':u?.total&&u.bytes?'↓ '+Math.min(99,Math.floor(100*u.bytes/u.total))+'%':u?.phase==='probing'?'核对中':'下载中'
+    cls='loading'
+   }
+   else if(review){label='待核对'}
+   else if(avail.has(n)){
+    cls=packed.has(n)?'packed':'direct'
+    label=packed.has(n)?'压缩包':'可下载'
+    play=ok
+   }
+   else if((p?.available||pendingSource.has(n))&&(failed.has(n)||gaps.has(n)||pendingSource.has(n)||x.st==='FINISHED')){
+    if(expired){cls='expired';label='源失效'}
+    else if(p?.sourceState==='unavailable'){cls='gap';label='待核对';play=ok}
+    else{cls='waitSource';label=pendingSource.has(n)?(wait.paused?'已暂停':'等补源'):'源暂缺'}
+   }
+   else if(failed.has(n)||gaps.has(n)){
+    label=failed.has(n)?'重试':gaps.has(n)?'缺集':'可下载';cls=gaps.has(n)||failed.has(n)?'gap':'get'
+    if(p?.available&&!avail.has(n))label='源暂缺'
+    else play=ok
+   }
+   else if(x.st==='FINISHED'){label='未入库';play=ok}
+   else label=x.st==='LOCAL'?'未收录':'待更新'
+   const detail=['第 '+n+' 集',label,cls==='packed'?'压缩包待验证':'',!e&&p?.alternatives?.[n]?p.alternatives[n]+' 个候选':'',e&&e[1]!==n?'文件 E'+e[1]:'',e?.[4],play?'点击下载本集':''].filter(Boolean).join(' · ')
+   html+='<button class="epCell '+cls+'" title="'+esc(detail)+'" aria-label="'+esc(detail)+'" '+(play?'data-episode="'+n+'" data-id="'+x.id+'"':'disabled')+'><b>'+String(n).padStart(2,'0')+'</b><span>'+label+'</span></button>'
+  }
+  const hint=review?'两套集号混用，已暂停自动补集':gaps.size?'缺 '+gaps.size+' 集 · '+short([...gaps]):l&&x.st==='FINISHED'&&map.size>=count?'本季已齐':x.st==='RELEASING'?'连载中 · 未更新集不计缺集':''
+  return '<section class="epSheet"><div class="dlHeader"><b>分集入库</b><small>'+esc(hint)+'</small></div><div class="epGrid">'+html+'</div>'+(ok?'<small>可连续点选多集，同时下载 2 集，其余自动排队。</small>':'')+'</section>'
+ }
+ function actions(x){
+  if(!state)return '<button class="markBtn" data-account="connect">'+icon('library')+'连接个人片库，查看进度或下载</button>'
+  const id=x.id,l=item(id),job=state.jobs[id],reason=state.blocked[id],follow=state.following.includes(String(id)),pref=settings(id)
+  const film=l?.movie||x.ids[3]?.startsWith('movie/')||x.fmt==='MOVIE'
+  const pv=state.preview?.[id],p=pv?.loading||pv?.quality===pref.quality&&pv?.group===pref.group.trim()?pv:null
+  const busy=['queued','running'].includes(job?.stage)
+  const singles=job?.mode==='episode'&&!!job.progress?.items
+  const ready=state.downloads&&state.time&&!(reason||state.error||film&&(l||job?.stage==='stored'))
+  const ok=ready&&!busy,selectable=ok||ready&&busy&&singles
+  const missing=(l?.missing||[]).filter(n=>!(['stored','partial'].includes(job?.stage)&&job?.progress?.done?.includes(n)))
+  let label=l?(film?'Jellyfin · '+(l.done?'已看过':l.start?'正在看':'已入库'):'Jellyfin · 已入库 '+l.total+' 集，已看 '+l.count+' 集'+(l.planned?'，本季共 '+l.planned+' 集':'')):''
+  if(reason&&(!l||!film))label+=(label?' · ':'')+reason
+  if(follow)label+=' · 夸克追更中'
+  if(manual(id))label+=' · 手动标记看过'
+  if(!label)label=state.error||'点选即提交，可连续选择多集'
+  let button='',options=''
+  const fill=p?.available?missing.filter(n=>p.available.includes(n)).length:missing.length
+  if(ok&&missing.length&&!fill)button=state.waiting?.[id]?'<button class="markBtn" data-account="sources">查看等待列表</button>':'<button class="nasBtn" data-wait="waitStart" data-id="'+id+'" data-auto="yes">等源并自动补齐</button>'
+  else if(ok&&missing.length)button='<button class="nasBtn" data-repair="'+id+'">'+icon('download')+(fill===missing.length?'一键补齐 '+fill:'补 '+fill+' 集，等 '+(missing.length-fill))+' 集</button>'
+  else if(ok&&!follow&&(!l||!film&&x.st==='RELEASING'))button='<button class="nasBtn" data-download="'+id+'">'+icon('download')+(l?'下载更新':pref.auto?'下载并追更':'下载到 NAS')+'</button>'
+  if(busy&&singles)button='<span class="markBtn singleActive">'+icon('download')+'已选 '+((job.progress.active?.length||0)+(job.progress.queued?.length||0))+' 集</span>'
+  if(job?.stage==='queued'&&!singles)button='<button class="markBtn" data-cancel="'+id+'">撤回下载</button>'
+  if(job?.auto)button+='<button class="markBtn" data-unfollow="'+id+'">停止追更</button>'
+  if(selectable&&(button||!film&&x.st==='RELEASING')){
+   const followBox=!busy&&!film&&x.st==='RELEASING'&&!follow&&!job?.auto&&!missing.length?'<label><input type="checkbox" data-pref="auto" '+(pref.auto?'checked':'')+'> 自动追更</label>':''
+   options='<div class="dlOpts"><select aria-label="画质偏好" data-pref="quality">'+[['auto','自动择优'],['1080','1080p 优先'],['4k','4K 优先']].map(([a,b])=>'<option value="'+a+'" '+(pref.quality===a?'selected':'')+'>'+b+'</option>').join('')+'</select><input type="text" aria-label="优先字幕组" data-pref="group" maxlength="32" placeholder="优先字幕组（可选）" value="'+esc(pref.group)+'">'+followBox+'<button class="textbtn" data-preview="'+id+'" '+(p?.loading?'disabled':'')+'>'+(p?.loading?'正在核对片源…':'预览片源')+'</button></div>'
+  }
+  if(state.downloads&&!reason&&(!film||!l)&&(button||!film||state.waiting?.[id]))options+=sources(x,p,film,busy,missing)
+  if(ok&&!film&&missing.length&&(!p?.available||fill<missing.length)&&!state.waiting?.[id])options+='<small>提交补集后，缺源集数每 2 小时自动复查，有源时补齐。可在等待补源中暂停。</small>'
+  if(p?.error)options+='<small>'+esc(p.error)+'</small>'
+  return '<div class="actionline">'+markBtn(id)+button+'<button class="queueLink textbtn" data-account="jobs">下载任务'+icon('right')+'</button></div><small>'+esc(label)+'</small>'+(singles?'':progress(job,id))+options+episodes(x,l,p,job,selectable)+(singles?progress(job,id):'')
+ }
+
+ function profile(x){cur=x;panel=false;let el=$('personal')
+  if(!el){el=document.createElement('div');el.id='personal';document.querySelector('.profile').after(el)}
+  if(!x.seriesKey&&!x.discovered&&state&&key&&!state.error&&item(x.id)?.missing?.length&&!state.blocked[x.id]&&!state.preview?.[x.id]&&!inspected.has(x.id)){
+   inspected.add(x.id)
+   setTimeout(()=>{if(cur?.id===x.id&&$('dialog').open&&!sending&&!taps.size)run('preview',{id:String(x.id),...settings(x.id)})},120)
+  }
+  if(!el.contains(document.activeElement)||!document.activeElement.matches('[data-pref],[data-source-input]')){
+   const old=el.querySelector('.epGrid')?.scrollTop||0
+   el.innerHTML=actions(x)
+   if(el.querySelector('.epGrid'))el.querySelector('.epGrid').scrollTop=old
+  }
+  paint()
+ }
+ const titleFor=k=>byid.get(Number(k))?.n||state.films.find(f=>f.key===k)?.n||'未知条目'
+ function update(){
+  if(!panel||!state||!$('mineList'))return
+  const filters={watched:'看过',start:'在看',films:'全部电影',own:'已入库',gaps:'缺集',sources:'等待补源',manual:'手动标记',jobs:'下载任务'}
+  const keys=[...new Set([...Object.keys(state.library),...Object.keys(state.manual)])]
+  const recent=k=>Math.max(state.manual[k]||0,(Date.parse(item(k)?.day)||0)/1000)
+  const r=keys.sort((a,b)=>recent(b)-recent(a))
+  const groups={watched:r.filter(seen),start:r.filter(k=>item(k)?.start&&!seen(k)),films:r.filter(k=>item(k)?.movie),own:r.filter(k=>item(k)),gaps:r.filter(k=>item(k)?.missing?.length),sources:Object.keys(state.waiting||{}),manual:r.filter(manual),jobs:Object.keys(state.jobs).sort((a,b)=>state.jobs[b].time-state.jobs[a].time)}
+  $('mineTabs').innerHTML=Object.keys(filters).map(k=>'<button class="'+(k===active?'chosen':'')+'" data-mine="'+k+'">'+filters[k]+' '+(groups[k].length+(k==='jobs'&&state.cron?.name?1:0))+'</button>').join('')
+  $('mineState').textContent=lastError||state.error||(!state.jellyfin?'个人片库 · 未配置 Jellyfin':(state.busy?'正在同步 · ':'Jellyfin · ')+state.time.replace('T',' '))
+  const term=q.trim().toLowerCase()
+  const rows=groups[active].filter(k=>titleFor(k).toLowerCase().includes(term)||state.films.some(f=>f.key===k&&f.n.toLowerCase().includes(term)))
+  $('mineList').innerHTML=rows.map(k=>{
+   let v=byid.get(Number(k)),l=item(k),j=state.jobs[k],film=state.films.find(f=>f.key===k)
+   let sub=active==='jobs'?(output[j.stage]||'待核对'):(manual(k)?'手动看过':status(k))
+   if(l&&!l.movie&&active!=='jobs'&&!sub.includes('/'))sub+=' · '+l.count+'/'+l.total+' 集'
+   let title=esc(titleFor(k)),disabled=!v
+   const open=disabled?'<b>'+title+'</b>':'<button class="tLink" data-title="'+k+'">'+title+icon('right')+'</button>'
+   if(l?.seasons){
+    const seasonRows=Object.entries(l.seasons).map(([sn,rows])=>'<h4>第 '+sn+' 季 · '+rows.length+' 集</h4>'+episodes({ids:[],st:'LOCAL'}, {episodes:rows},null,null,false)).join('')
+    return '<details class="unlinked"><summary>'+title+' · '+l.count+'/'+l.total+' 集</summary><small>来自 Jellyfin，暂未匹配到可下载的季度</small>'+seasonRows+'</details>'
+   }
+   if(active==='sources')return '<div class="jobRow">'+open+waiting(k,state.waiting[k])+'</div>'
+   if(active==='gaps')return '<div class="myrow"><div>'+open+'<small>缺第 '+short(l.missing)+' 集 · 已入库 '+l.total+' 集</small></div>'+(state.blocked[k]||state.error||['queued','running'].includes(j?.stage)?'<small>'+esc(state.blocked[k]||state.error||output[j.stage])+'</small>':'<button class="nasBtn" data-repair="'+k+'">一键补齐 '+l.missing.length+' 集</button>')+'</div>'
+   if(active==='jobs')return '<div class="jobRow"><div class="dlHeader">'+open+(j.stage==='queued'&&!j.progress?.items?'<button class="textbtn" data-cancel="'+k+'">撤回</button>':'<small>'+esc(new Date(j.time*1000).toLocaleDateString('zh-CN'))+'</small>')+'</div>'+progress(j,k)+'</div>'
+   return '<div class="myrow"><div>'+open+'<small>'+esc([v?.year||film?.year,l?.movie?'电影':v?.kind||'动漫',sub].filter(Boolean).join(' · '))+'</small></div>'+(active==='jobs'?(j.stage==='queued'?'<button class="textbtn" data-cancel="'+k+'">撤回</button>':'<small>'+esc(new Date(j.time*1000).toLocaleDateString('zh-CN'))+'</small>'):markBtn(k))+'</div>'
+  }).join('')||'<div class="myempty">'+(q?'没有匹配的作品':active==='jobs'?'还没有下载任务。在番剧详情中点击「下载到 NAS」。':'暂无记录')+'</div>'
+  const c=state.cron
+  if(active==='jobs'&&c?.name&&!q){
+   const t='<div class="jobRow"><b>夸克追更 · '+esc(c.name)+' S'+c.season+'</b>'+progress({stage:'running',progress:{...c,stage:'downloading',active:[c.ep],goal:[c.ep]}})+'</div>'
+   if(!rows.length)$('mineList').innerHTML=''
+   $('mineList').insertAdjacentHTML('afterbegin',t)
+  }
+ }
+ function mine(mode='watched'){
+  panel=true;cur=null;active=mode==='connect'?'watched':mode;q=''
+  let wrap='<h2 id="dialogName">我的片库</h2>'
+  if(!state){
+   wrap+='<p class="explain">打开电脑上的「番屿 · 个人入口」可直接连接。其他设备也可以在这里填写个人连接码。</p><div class="login"><input autocomplete="off" type="password" placeholder="个人连接码" id="accessCode" aria-label="个人连接码"><button class="nasBtn" id="login">连接</button></div><p id="loginWarning"></p>'
+  }else{
+   wrap+='<div class="syncLine"><small id="mineState"></small><button id="syncMe" class="textbtn">立即同步</button><button id="unlink" class="textbtn">退出此设备</button></div><div class="chips" id="mineTabs"></div><input type="search" id="mineQ" placeholder="在个人片库中搜索…" aria-label="在个人片库中搜索"><div id="mineList"></div><p class="explain">收藏和最近浏览通过 NAS 跨设备同步。已看与在看取自 Jellyfin。手动标记跨设备同步，不会改写 Jellyfin 进度。未匹配的作品仅显示片名和进度。动漫优先按番屿匹配到的季度显示。</p>'
+  }
+  $('detail').innerHTML='<div class="mine">'+wrap+'</div>'
+  if(state){$('mineQ').oninput=()=>{q=$('mineQ').value;update()};update()}
+  else{$('loginWarning').textContent=lastError;$('accessCode').onkeydown=e=>{if(e.key==='Enter')$('login').click()}}
+  present()
+ }
+ function repaint(){
+  if($('f-watch')?.value)render(false)
+  else paint()
+  if(panel&&$('dialog').open)update()
+  if(cur&&$('personal')&&$('dialog').open){profile(cur);refreshSeries?.(cur)}
+ }
+ function later(){
+  clearTimeout(poll);if(!key)return
+  const job=!!state?.cron?.name||Object.values(state?.preview||{}).some(v=>v.loading)||Object.values(state?.jobs||{}).some(j=>['queued','running'].includes(j.stage))
+  const stored=Object.values(state?.jobs||{}).some(j=>['stored','partial'].includes(j.stage)&&state.now-j.time<180)
+  poll=setTimeout(()=>run('status'),job?1000:state?.busy?3000:stored||panel&&active==='jobs'?4500:state?30000:18000)
+ }
+ async function run(action,data={}){
+  if(!key)return
+  if(action==='status'&&taps.size){later();return}
+  if(sending){
+   if(action!=='status'&&sending==='status'){ticket++;sending=false}
+   else return
+  }
+  sending=action;const login=!state
+  try{
+   if(await api(action,data)){
+    if(login&&!remote){try{localStorage.setItem('fanyu.access',key)}catch{}}
+    if(action==='sourceAdd'){editing.delete(data.id);drafts.delete(data.id);toast('已添加，正在核对片源')}
+    if(action==='sourceDrop')toast('已移除备用片源')
+    if(action==='waitStart')toast(data.auto?'已开启有源自动补齐':'已加入等待列表，仅检查片源')
+    if(panel&&action==='repair'){active='jobs';q='';if($('mineQ'))$('mineQ').value=''}
+    if(login&&panel&&$('dialog').open)mine()
+    else repaint()
+    if(action==='watch'||action==='cancel'||action==='download')$('account').title='个人记录已同步'
+   }
+  }catch(e){
+   showError(e)
+   if($('loginWarning'))$('loginWarning').textContent=lastError
+   else if(!state)toast(lastError)
+   else{
+    repaint()
+    const box=$('personal')||$('mineState')
+    if(box&&action!=='status'){
+     let el=document.createElement('small');el.className='actionError';el.textContent=lastError;box.appendChild(el)
+    }
+   }
+  }finally{if(sending===action){sending=false;later()}}
+ }
+ document.addEventListener('click',e=>{
+  const b=e.target.closest('button')
+  if(!b)return
+  const d=b.dataset
+  if(b.id==='account')mine()
+  else if(d.account)mine(d.account)
+  else if(d.mine){active=d.mine;q='';$('mineQ').value='';update()}
+  else if(d.title)show(+d.title)
+  else if(d.watch)run('watch',{id:d.watch,value:!manual(d.watch)})
+  else if(d.download)run('download',{id:d.download,...settings(d.download)})
+  else if(d.repair)run('repair',{id:d.repair,...settings(d.repair)})
+  else if(d.episode)submitEpisode(b,d.id,Number(d.episode))
+  else if(d.unqueue)submitEpisode(b,d.id,Number(d.unqueue),true)
+  else if(d.editSource){
+   const k=d.editSource
+   if(editing.has(k)){editing.delete(k);drafts.delete(k)}else editing.add(k)
+   repaint();if(editing.has(k))$('sourceURL')?.focus()
+  }
+  else if(d.addSource)addSource(d.addSource)
+  else if(d.removeSource)run('sourceDrop',{id:d.id,ref:d.removeSource,...settings(d.id)})
+  else if(d.wait)run(d.wait,{id:d.id,...settings(d.id),auto:d.wait==='waitAuto'?!state.waiting[d.id].auto:d.auto==='yes'})
+  else if(d.preview)run('preview',{id:d.preview,...settings(d.preview)})
+  else if(d.unfollow)run('unfollow',{id:d.unfollow})
+  else if(d.cancel)run('cancel',{id:d.cancel})
+  else if(b.id==='login'){if(sending)return;key=$('accessCode').value.trim();if(!key){$('loginWarning').textContent='请填写个人连接码';return}run('status')}
+  else if(b.id==='syncMe')run('sync')
+  else if(b.id==='unlink'&&remote){
+   b.disabled=true
+   fetch('/auth/logout',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(10000)}).then(r=>{
+    if(!r.ok)throw Error()
+    activity?.detach();key='';ticket++;state=null;clearTimeout(poll)
+    try{localStorage.setItem('fanyu.signedout',String(Date.now()))}catch{}
+    location.replace('/login')
+   }).catch(()=>{b.disabled=false;toast('未能退出登录，请重试')})
+  }
+  else if(b.id==='unlink'){activity?.detach();key='';ticket++;state=null;lastError='';try{localStorage.removeItem('fanyu.access')}catch{}clearTimeout(poll);$('f-watch').value='';$('dialog').close();render(false)}
+ })
+ document.addEventListener('input',e=>{
+  const t=e.target,field=t.dataset.pref
+  if(t.dataset.sourceInput){drafts.set(t.dataset.sourceInput,t.value);return}
+  if(!field||!cur)return
+  settings(cur.id)[field]=field==='auto'?t.checked:t.value
+  if(field==='auto'&&$('personal').querySelector('[data-download]'))$('personal').querySelector('[data-download]').lastChild.textContent=t.checked?'下载并追更':'下载到 NAS'
+  if(field!=='auto')$('personal').querySelector('.pvText')?.remove()
+ })
+ $('dialog').addEventListener('close',()=>{panel=false;cur=null;editing.clear();drafts.clear()})
+ document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset?.sourceInput){e.preventDefault();addSource(e.target.dataset.sourceInput)}})
+ if(!remote)window.addEventListener('storage',e=>{
+  if(e.key!=='fanyu.access'||key===(e.newValue||''))return
+  ticket++;clearTimeout(poll);key=e.newValue||'';state=null;activity?.detach()
+  if(key)run('status')
+  else{if($('dialog').open)$('dialog').close();render(false)}
+ })
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')run('status')})
+ if(key)run('status')
+ function season(id){
+ if(!state)return null
+ const l=item(id)
+ return {total:new Set([...(l?.episodes||[]).map(v=>v[0]),...l?.disk||[]]).size||l?.total||0,count:l?.count,done:l?.done,seen:seen(id)}
+}
+function plan(rows){
+ if(!state||state.error||!state.time)return []
+ return rows.filter(v=>{
+  const id=v.id,l=item(id)
+  return v.seasonNo&&v.st==='FINISHED'&&v.ep>0&&!v.infoOnly&&!state.blocked[id]&&!state.jobs[id]?.auto&&!pending(state.jobs[id])&&!state.following.includes(String(id))&&!state.waiting?.[id]&&(!l||l.missing?.length)&&!l?.mixed&&(!v.coverage||!l||l.missing.some(n=>v.coverage.includes(n)))
+ }).map(v=>({v,mode:item(v.id)?'repair':'download',n:item(v.id)?.missing?.length||v.ep}))
+}
+async function batch(rows){
+ const jobs=plan(rows)
+ if(jobs.length<2||sending&&sending!=='status')return
+ const total=jobs.reduce((a,b)=>a+b.n,0)
+ if(jobs.length>15)return toast('超过队列上限，请分季操作')
+ if(!confirm('确认下载以下 '+jobs.length+' 个条目的缺集到 NAS？\n\n'+jobs.map(j=>j.v.n+' · 最多 '+j.n+' 集').join('\n')+'\n\n共最多 '+total+' 集。跳过已入库集，不开启追更或自动补源。'))return
+ clearTimeout(poll);ticket++;sending='series'
+ let done=0
+ try{
+  for(const job of jobs){
+   if(!await api(job.mode,{id:String(job.v.id),auto:false,seriesOnly:true}))break
+   done++
+  }
+  toast('已提交 '+done+' 项，请在下载任务中查看')
+ }catch(e){toast('已提交 '+done+' 项，'+e.message)}
+ finally{sending=false;repaint();later()}
+}
+
+ return {paint,match,profile,browse,can:()=>!!state,inventory:()=>state?.inventory,season,plan,batch}
+}
+})()

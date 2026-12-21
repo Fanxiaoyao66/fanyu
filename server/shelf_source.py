@@ -1,0 +1,209 @@
+"""Bounded read-only Quark inspection. Cache contains metadata, never direct URLs or cookies."""
+
+from shelf_episodes import *
+from shelf_links import entries, ident, public_part, ref
+from shelf_transfer import BASE, atomic
+import subprocess, concurrent.futures as cf, fcntl, contextlib
+
+
+@contextlib.contextmanager
+def source_lock(tag):
+    path = BASE / "cache" / ("lock-" + hashlib.sha256(tag.encode()).hexdigest())
+    with path.open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def qapi(*a, body=None, timeout=150):
+    cmd = (
+        ["docker", "exec"]
+        + (["-i"] if body is not None else [])
+        + [CONTAINER, "python3", "/app/config/qsync_api.py", *a]
+    )
+    lock = contextlib.nullcontext()
+    if a[0] == "shelf-pick":
+        lock = source_lock("pick:" + share(public_part(body["link"])) + ":" + str(body["folder"]))
+    if a[0] == "subsfor":
+        lock = source_lock("sub:" + share(public_part(a[1])) + ":" + a[2])
+    with lock:
+        r = subprocess.run(
+            cmd,
+            input=json.dumps(body).encode() if body is not None else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+        )
+    if r.returncode:
+        raise RuntimeError("quark")
+    return json.loads(r.stdout)
+
+
+def inspect_link(link, ttl=2700):
+    if not share(public_part(link)):
+        raise ValueError("未知链接")
+    key = hashlib.sha256(link.encode()).hexdigest()
+    p = BASE / "cache" / (key + ".json")
+    if p.exists() and time.time() - p.stat().st_mtime < ttl:
+        return read(p)
+    with source_lock("probe:" + key):
+        if p.exists() and time.time() - p.stat().st_mtime < ttl:
+            return read(p)
+        j = qapi("probe", link, "--readonly")
+        if j.get("error") and re.search(
+            r"失效|过期|已取消|已删除|不存在|违规|禁止访问|expired|deleted|not found",
+            str(j.get("message", "")),
+            re.I,
+        ):
+            raise ShareExpired()
+        if not j.get("scan_complete") or j.get("error"):
+            raise ValueError("分享暂时无法核对")
+        atomic(p, j)
+        return j
+
+
+class ShareExpired(Exception):
+    pass
+
+
+def clean_label(s):
+    s = re.split(r"(?i)密码|解压码|提取码|https?://|passw(?:or)?d|pwd[=:]|pan\.quark", s)[0]
+    return re.sub(r"[\x00-\x1f]+", " ", s).strip()[:84] or "未命名版本"
+
+
+def configured(k):
+    doc = PR / "personal.json"
+    if not doc.exists():
+        return []
+    return read(doc).get("extraSources", {}).get(str(k), [])[:6]
+
+
+def verified_probe(x, url, d):
+    allowed = x.get("proof", {}).get(ref(url))
+    if allowed is None:
+        return d
+    folders = []
+    for f in d["folders"]:
+        keep = [
+            v
+            for v in f["files"]
+            if ref(f["path"] + "\0" + v["name"] + "\0" + str(v.get("size", 0))) in allowed
+        ]
+        if keep:
+            folders.append(dict(f, files=keep))
+    return dict(d, folders=folders)
+
+
+def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None):
+    refs = list(entries(x, configured(x["id"])))
+
+    def inspect(row):
+        url, extra = row
+        try:
+            ensure_allowed(x["n"], x.get("season") if not x["movie"] else None, public_part(url))
+        except ValueError:
+            return {}, "blocked"
+        try:
+            d = inspect_link(url, ttl)
+        except ShareExpired:
+            return {}, "expired"
+        except Exception:
+            return {}, "unavailable"
+        try:
+            d = verified_probe(x, url, d)
+            if film_choice:
+                pair = film_choice(x, d, lambda b: score(b, quality, group))
+                options = {}
+                if pair:
+                    folder, v = pair
+                    if not extra or matches_title(x, folder["path"], v["name"]):
+                        options = {
+                            1: [
+                                dict(
+                                    v,
+                                    folder=str(folder["fid"]),
+                                    label=v["name"],
+                                    rank=(1, score(v["name"], quality, group), 1),
+                                    number=1,
+                                )
+                            ]
+                        }
+            else:
+                options = candidates(x, d, quality, group, pin, extra)
+            proof = x.get("proof", {}).get(ref(url))
+            if proof:
+                paths = {str(f["fid"]): f["path"] for f in d["folders"]}
+                options = {
+                    n: [
+                        v
+                        for v in rows
+                        if proof.get(ref(paths[v["folder"]] + "\0" + v["name"] + "\0" + str(v["size"])))
+                        == n
+                    ]
+                    for n, rows in options.items()
+                }
+                options = {n: vs for n, vs in options.items() if vs}
+            if not options:
+                return {}, "mismatch"
+            for no, rows in options.items():
+                for v in rows:
+                    v.update(
+                        link=url,
+                        season=x["season"],
+                        passwords=d.get("passwords", []),
+                        label=clean_label(v["label"]),
+                    )
+            return options, "ok"
+        except Exception:
+            return {}, "mismatch"
+
+    pool = collections.defaultdict(list)
+    report = []
+    if refs:
+        with cf.ThreadPoolExecutor(max_workers=3) as ex:
+            for i, ((url, extra), (options, state)) in enumerate(zip(refs, ex.map(inspect, refs))):
+                report.append(dict(ref=ref(url), extra=extra, status=state, episodes=sorted(options)))
+                for n, rows in options.items():
+                    for v in rows:
+                        if not any(
+                            ident(y["link"]) == ident(url) and y["fid"] == v["fid"] for y in pool[n]
+                        ):
+                            pool[n].append(dict(v, source=i))
+    for rows in pool.values():
+        rows.sort(key=lambda f: f["rank"], reverse=True)
+    return dict(pool), report
+
+
+def fingerprint(v):
+    return ref("\0".join(map(str, [ident(v["link"]), v["folder"], v["fid"], v["name"], v["size"]])))
+
+
+def profile(k, x, l, quality="auto", group="", pin="", ttl=2700, film_choice=None):
+    pool, report = pool_for(x, quality, group, pin, ttl, film_choice)
+    top = {n: rows[0] for n, rows in pool.items()}
+    have = {a[0] for a in l.get("episodes", [])} | set(l.get("disk", []))
+    if film_choice and l:
+        have.add(1)
+    picks = [v for n, v in top.items() if n not in have]
+    labels = collections.Counter(v["label"] for v in top.values())
+    status = (
+        "ok"
+        if top
+        else "expired"
+        if report and all(z["status"] == "expired" for z in report)
+        else "unavailable"
+        if any(z["status"] == "unavailable" for z in report)
+        else "mismatch"
+    )
+    return dict(
+        stamp=int(time.time()),
+        available=sorted(top),
+        episodeSizes={str(n): v["size"] for n, v in top.items()},
+        size=sum(v["size"] for v in picks),
+        archives=sum(v["kind"] == "archive" for v in picks),
+        archiveEpisodes=sorted(n for n, v in top.items() if v["kind"] == "archive"),
+        alternatives={str(n): len(r) for n, r in pool.items() if len(r) > 1},
+        sources=report,
+        sourceState=status,
+        signatures={str(n): ref("|".join(sorted(fingerprint(v) for v in r))) for n, r in pool.items()},
+        releases=[t for t, count in labels.most_common(3)],
+    )

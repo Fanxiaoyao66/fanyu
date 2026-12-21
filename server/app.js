@@ -1,0 +1,597 @@
+(()=>{
+'use strict';
+const $=id=>document.getElementById(id), $$=s=>[...document.querySelectorAll(s)]
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const paths={
+ library:'<path d="M3 4v16m5-16v16m5-15 4-1 4 15-4 1Z"/>',
+ download:'<path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>',
+ search:'<circle cx="10.5" cy="10.5" r="7.3"/><path d="m16 16 5 5"/>',
+ moon:'<path d="M21 14a9 9 0 0 1-11-11 9.1 9.1 0 1 0 11 11Z"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
+ info:'<circle cx="12" cy="12" r="9.3"/><path d="M12 11v5m0-9v.5"/>',
+ left:'<path d="m15 6-6 6 6 6"/>',right:'<path d="m9 6 6 6-6 6"/>',down:'<path d="m6 9 6 6 6-6"/>',up:'<path d="m6 14 6-6 6 6"/>',
+ order:'<path d="M4 6h12M4 11h8M4 16h5m9-6v10m-3-3 3 3 3-3"/>',
+ filter:'<path d="M4 6h9m4 0h3M4 12h3m4 0h9M4 18h8m4 0h4"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="14" cy="18" r="2"/>',
+ x:'<path d="M6 6l12 12M6 18 18 6"/>',
+ arrow:'<path d="M4 12h16m-6-6 6 6-6 6"/>',
+ star:'<path d="m12 2 3.1 6.4 7 1-5 5 1.1 7L12 18l-6.2 3.4 1.1-7-5-5 7-1Z"/>',
+ spark:'<path d="M9 4q0 8-7 9 7 0 7 8 1-8 8-8-7-1-8-9Z" fill="currentColor"/><path d="M18 2v7M14.5 5.5h7"/>',
+ save:'<path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5-7 5Z"/>',
+ link:'<path d="M9 6H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4m-8-1L21 3m-8 0h8v8"/>',
+ eye:'<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+ hide:'<path d="M3 3l18 18M4.8 7.8Q3 9 2 12s3 7 10 7a10 10 0 0 0 4-.8M9 5.5a12 12 0 0 1 3-.5c7 0 10 7 10 7l-2.5 3.6M10 10a3 3 0 0 0 4 4"/>'
+};
+const icon=k=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+paths[k]+'</svg>'
+$$('[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon))
+if(!window.SHELF){$('loading').innerHTML='目录加载失败，请刷新页面重试。';return}
+const D=window.SHELF,items=D.items,byid=new Map(items.map(x=>[x.id,x]))
+const fmt=n=>n.toLocaleString('zh-CN'), grade=v=>v>=.75?'高':v>=.45?'中':'低',score=x=>x.s==null?'—':x.s.toFixed(1)
+const get=(key,fallback)=>{try{return JSON.parse(localStorage.getItem('fanyu.'+key))??fallback}catch{return fallback}}
+const put=(key,v)=>{try{localStorage.setItem('fanyu.'+key,JSON.stringify(v));return true}catch{return false}}
+function legacyList(key){
+ const v=get(key,[])
+ return Array.isArray(v)?[...new Set(v.map(Number).filter(k=>byid.has(k)))]:[]
+}
+const saved=new Set(legacyList('saved')),revealed=new Set()
+let historyIds=legacyList('recent').slice(0,150), timer,cur=null,tab=0
+function theme(dark){document.documentElement.dataset.theme=dark?'dark':'light';$('theme').innerHTML=icon(dark?'sun':'moon');$('theme').title=dark?'切换到浅色':'切换到深色'}
+theme(get('dark',false));$('theme').onclick=()=>{let d=document.documentElement.dataset.theme!=='dark';theme(d);put('dark',d)}
+const genres={Romance:'恋爱',Fantasy:'奇幻','Slice of Life':'日常',Action:'动作',Comedy:'喜剧',Adventure:'冒险','Sci-Fi':'科幻',Mystery:'悬疑',Sports:'运动',Music:'音乐',Drama:'剧情',Supernatural:'超自然',Psychological:'心理',Mecha:'机战',Thriller:'惊悚',Horror:'恐怖','Mahou Shoujo':'魔法少女',Ecchi:'福利番',Hentai:'里番'}
+const kinds={TV:'TV',TV_SHORT:'短篇',MOVIE:'剧场版',ONA:'网络动画',WEB:'网络动画',OVA:'OVA',SPECIAL:'特别篇',MUSIC:'音乐短片'}
+const statuses={FINISHED:'已完结',RELEASING:'连载中',NOT_YET_RELEASED:'未开播',CANCELLED:'已取消',HIATUS:'暂停中'}
+const levels=['无相关标记','福利线索','成人相关','里番']
+const welfare=['','福利候选','福利番','福利番 · 强佐证']
+const masked=x=>x.mask??(x.lvl>=2)
+const contentName=x=>x.lvl>=2?levels[x.lvl]:x.disputed?'有争议的标记':welfare[x.wt]||levels[x.lvl]
+const contentFilter=(x,v)=>v==='hide'?!masked(x):v==='1'?x.wt>=2:v==='strong'?x.wt===3:v==='maybe'?x.wt===1:v==='broad'?x.wt>0:v==='disputed'?x.disputed:x.lvl===Number(v)
+const contentQuery=new Map([['福利番','1'],['福利向','1'],['福利','1'],['肉番','1'],['卖肉','1'],['ecchi','1'],['fanservice','1'],['强福利','strong'],['福利候选','maybe'],['仅福利候选','maybe'],['只看福利候选','maybe'],['含福利候选','broad'],['成人相关','2'],['里番','3'],['裏番','3'],['hentai','3']])
+function matches(x,q){
+ if(contentQuery.has(q))return contentFilter(x,contentQuery.get(q))
+ if(q==='时间循环')return !!x.t['轮回重置']
+ return x.nameSearch.includes(q)||x.search.includes(q)
+}
+const getGenres=x=>[...new Set([...x.g.filter(g=>g!=='Hentai'&&g!=='Ecchi').map(g=>genres[g]||g),...(x.wt>=2?['福利番']:[]),...(x.lvl===3?['里番']:[])])]
+const normalize=s=>String(s).normalize('NFKC').toLowerCase().replace(/[\s，、。·！!？?／/～~：:().。・「」—\-]/g,'')
+const art=k=>window.LOCAL_POSTERS?.[k]||D.images?.[k]||'p/'+k
+const priorities=[328609,460306,395378,160209,486347,404804,183878,1428,547888,309311,218708,10380,400602,441795,515759,240386,253,493016]
+const alltags=new Set()
+items.forEach(x=>{
+ x.wt??=x.lvl===1?2:0
+ x.genres=getGenres(x)
+ x.kind=kinds[x.fmt]||'动画'
+ x.labels=Object.keys(x.t).sort((a,b)=>x.t[b][0]-x.t[a][0]);x.labels.forEach(t=>alltags.add(t))
+ const sn=x.seasonNo,root=x.n.replace(/[【】]/g,'').replace(/\s*(?:第\s*[一二三四五六七八九十\d]+\s*[季期]|第\s*\d+\s*部分|S\d+)\s*$/i,'')
+ const aliases=sn&&x.seriesKey?[root+' S'+sn,root+' S'+String(sn).padStart(2,'0'),root+' 第'+sn+'季',root+' 第'+('零一二三四五六七八九十'[sn]||sn)+'季']:[]
+ x.nameSearch=normalize([x.n,x.j,...x.alt,...aliases,'bgm:'+x.id].join('|'))
+ x.search=normalize([...x.genres,...x.g.filter(g=>g!=='Hentai'&&g!=='Ecchi'),...x.labels,x.year,...x.cast.map(c=>c[0]),...x.studio,welfare[x.wt],levels[x.lvl]].join('|'))
+ const pos=priorities.indexOf(x.id)
+ x.best=pos>=0?500-pos:(x.s||0)+x.c*4+Math.min(5,Math.max(0,(Number(x.year||0)-2018)*.65))
+ x.votes=Math.max(0,...x.r.map(r=>r[3]==='work'?r[1]||0:0))
+})
+function toast(text){$('message').textContent=text;$('message').classList.add('on');clearTimeout(timer);timer=setTimeout(()=>$('message').classList.remove('on'),1700)}
+function fav(id,cls='fav',label=false){
+ const yes=saved.has(id),word=yes?'已收藏':'收藏'
+ return '<button data-fav="'+id+'" class="'+cls+(yes?' active':'')+'" title="'+(yes?'取消收藏':'加入收藏')+'" aria-label="'+(yes?'取消收藏':'收藏')+esc(byid.get(id).n)+'" aria-pressed="'+yes+'">'+icon('save')+(label?word:'')+'</button>'
+}
+function paintFav(el,id){
+ if(!byid.has(id))return
+ const yes=saved.has(id)
+ el.classList.toggle('active',yes);el.setAttribute('aria-pressed',yes);el.title=yes?'取消收藏':'加入收藏';el.setAttribute('aria-label',el.title+byid.get(id).n)
+ el.innerHTML=icon('save')+(el.classList.contains('btn')?(yes?'已收藏':'收藏'):'')
+}
+function toggleFav(id){
+ if(saved.has(id))saved.delete(id);else saved.add(id)
+ const ok=activity.enqueue(saved.has(id)?'save':'remove',id)
+ $$('[data-fav="'+id+'"]').forEach(el=>paintFav(el,id))
+ if(!$('dialog').open)toast(!ok?'浏览器限制了存储，仅本次有效':saved.has(id)?'已加入我的收藏':'已取消收藏')
+ if(section==='saved')render(false)
+}
+// Local-only browsers keep the original keys. Signed-in browsers import them once,
+// then exchange individual actions so an old snapshot cannot undo a deletion.
+function createActivity(){
+ const prefix='fanyu.activity.event.',memory=new Map()
+ let rev=-1,epoch,serial=0,connected=false,session=0,running=false,again=false,next,problem='',imported=false
+ const line=document.createElement('div')
+ line.id='browseSync';line.hidden=true
+ line.innerHTML='<span role="status"></span><button type="button" class="textbtn"></button>'
+ document.querySelector('.sectionline').after(line)
+ const label=line.firstChild,button=line.lastChild
+ button.onclick=()=>{if(connected)kick();else $('account').click()}
+ function paint(){
+  line.hidden=section==='all'
+  const text=!connected?'仅保存在此浏览器':problem||(!imported?'正在合并本机记录…':memory.size?'正在同步…':'已与 NAS 同步')
+  if(label.textContent!==text)label.textContent=text
+  button.textContent=connected?(problem?'重试':'立即同步'):'连接片库'
+  button.disabled=running&&!problem
+  line.classList.toggle('syncProblem',!!problem)
+ }
+ function token(){
+  const r=crypto.getRandomValues(new Uint8Array(10))
+  return Date.now().toString(16).padStart(12,'0')+(serial++%65536).toString(16).padStart(4,'0')+Array.from(r,b=>b.toString(16).padStart(2,'0')).join('')
+ }
+ function enqueue(op,id){
+  if(!connected){
+   return op==='save'||op==='remove'?put('saved',[...saved]):put('recent',historyIds)
+  }
+  const event={op,uid:token(),id}
+  if(op==='visit'&&epoch!==undefined)event.epoch=epoch
+  if(op==='clear')epoch=event.uid
+  memory.set(event.uid,event)
+  const durable=put('activity.event.'+event.uid,event)
+  if(!durable)toast('浏览器限制了存储，同步完成前请勿关闭页面')
+  paint();kick()
+  return true
+ }
+ function reloadPending(){
+  try{
+   for(let i=0;i<localStorage.length;i++){
+    const k=localStorage.key(i)
+    if(!k?.startsWith(prefix))continue
+    const event=JSON.parse(localStorage.getItem(k)||'null')
+    if(event&&event.uid===k.slice(prefix.length)&&/^[a-f0-9]{36}$/.test(event.uid)&&['save','remove','visit','clear'].includes(event.op)&&(event.op==='clear'||byid.has(event.id)))memory.set(event.uid,event)
+   }
+  }catch{}
+ }
+ function replace(favs,recent){
+  const ids=new Set(favs.filter(k=>byid.has(k))),hist=recent.filter(k=>byid.has(k))
+  const changed=[...saved].join()!==[...ids].join(),moved=hist.join()!==historyIds.join()
+  if(changed){
+   saved.clear();ids.forEach(k=>saved.add(k))
+   $$('[data-fav]').forEach(el=>paintFav(el,+el.dataset.fav))
+  }
+  if(moved)historyIds=hist
+  if(changed&&section==='saved'||moved&&section==='history')render(false)
+ }
+ function accept(result){
+  if(!Array.isArray(result.saved)||!Array.isArray(result.recent)||result.v<rev)return
+  rev=result.v;epoch=result.epoch
+  // Apply actions made while the server was responding before repainting.
+  const favs=new Set(result.saved)
+  let history=result.recent
+  for(const e of pending()){
+   if(e.op==='save')favs.add(e.id)
+   if(e.op==='remove')favs.delete(e.id)
+   if(e.op==='visit')history=[e.id,...history.filter(n=>n!==e.id)].slice(0,150)
+   if(e.op==='clear'){history=[];epoch=e.uid}
+  }
+  replace([...favs],history)
+ }
+ function pending(){return [...memory.values()].sort((a,b)=>a.uid.localeCompare(b.uid))}
+ function clearLegacy(name,previous){
+  try{if(localStorage.getItem('fanyu.'+name)===previous)localStorage.removeItem('fanyu.'+name)}catch{}
+ }
+ async function sync(){
+  if(!connected)return
+  if(running){again=true;return}
+  const gen=session
+  running=true;again=false
+  const send=async data=>{
+   if(session!==gen)throw Error()
+   const body=await personal.browse(data)
+   if(session!==gen||!Number.isSafeInteger(body?.v))throw Error()
+   return body
+  }
+  try{
+   let changed=false
+   if(!imported){
+    const oldSaved=legacyList('saved'),oldRecent=legacyList('recent').slice(0,150)
+    let sf,hr
+    try{sf=localStorage.getItem('fanyu.saved');hr=localStorage.getItem('fanyu.recent')}catch{}
+    for(let end=oldSaved.length;end>0;end-=20)await send({op:'seedSaved',ids:oldSaved.slice(Math.max(0,end-20),end)})
+    for(let start=0;start<oldRecent.length;start+=20)await send({op:'seedRecent',start,ids:oldRecent.slice(start,start+20)})
+    const first=await send({op:'get'})
+    if(!Array.isArray(first.saved)||!Array.isArray(first.recent))throw Error()
+    clearLegacy('saved',sf);clearLegacy('recent',hr)
+    imported=true;changed=oldSaved.length>0||oldRecent.length>0
+    accept(first)
+   }
+   reloadPending()
+   const batch=pending()
+   for(const e of batch){
+    const result=await send(e)
+    if(!Array.isArray(result.saved)||!Array.isArray(result.recent))throw Error()
+    memory.delete(e.uid)
+    try{localStorage.removeItem(prefix+e.uid)}catch{}
+    accept(result);changed=true
+   }
+   if(!batch.length)accept(await send({op:'get',since:rev}))
+   if(changed)put('activity.changed',token())
+   problem=''
+  }catch{
+   if(session===gen)problem=memory.size?'同步未完成，将自动重试':'暂时无法同步，将自动重试'
+  }finally{
+   if(session===gen){
+    running=false;paint()
+    if(again&&!problem)kick()
+    else if(!document.hidden||memory.size)next=setTimeout(sync,problem?15000:8000)
+   }
+  }
+ }
+ function kick(){
+  if(!connected)return
+  clearTimeout(next)
+  if(running){again=true;return}
+  next=setTimeout(sync,0)
+ }
+ function link(){
+  if(!connected){connected=true;reloadPending();paint()}
+  kick()
+ }
+ function detach(){
+  session++;clearTimeout(next);connected=running=again=imported=false;rev=-1;epoch=undefined;problem='';memory.clear()
+  replace(legacyList('saved'),legacyList('recent').slice(0,150));paint()
+ }
+ window.addEventListener('online',kick)
+ window.addEventListener('focus',kick)
+ window.addEventListener('storage',e=>{if(e.key==='fanyu.activity.changed')kick()})
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)kick()})
+ return {enqueue,link,detach,kick,paint,linked:()=>connected}
+}
+
+if(D.starter)for(const x of items)if(x.poster&&!masked(x)&&priorities.includes(x.id))D.hero[x.id]=x.poster
+const picks=[
+ [400602,'#17253a','冒险旅程结束后，精灵魔法使芙莉莲再次踏上旅途，沿着昔日伙伴的足迹，重新认识那些与她共度的时光。','40%','42%'],
+ [460306,'#232944','羽毛球部的猪股大喜总在清晨遇见篮球部的鹿野千夏。两人的距离，从同一座体育馆悄悄缩短到同一个屋檐下。','20%','27%'],
+ [328609,'#393049','只敢在网上弹吉他的后藤一里，遇到了正在找吉他手的伊地知虹夏。她盼望已久的乐队生活，就这样意外开始了。','65%','66%'],
+ [395378,'#36291c','为了救回被龙吞下的妹妹，莱欧斯一行再次进入迷宫。没有了补给，他们决定就地取材，把魔物端上餐桌。','38%','50%'],
+ [160209,'#243651','深山小镇的三叶和生活在东京的泷，开始在梦里互换身体。他们靠留言熟悉彼此，却渐渐察觉到时间的错位。','55%','65%']
+].filter(v=>D.hero[v[0]]&&byid.has(v[0]))
+let slide=0,startX=0
+function showHero(index){
+ if(!picks.length)return
+ slide=(index+picks.length)%picks.length
+ const [id,bg,desc,pos,mobile]=picks[slide],x=byid.get(id)
+ const s=$('slide')
+ s.style.setProperty('--hero',bg);$('hero').style.setProperty('--hero',bg);s.style.setProperty('--focus',pos+' center');s.style.setProperty('--mobile',mobile)
+ s.innerHTML='<img class="heroArt" alt="" fetchpriority="high" src="'+art(D.hero[id])+'"><div class="heroCopy"><div class="feature">'+icon('spark')+'精选推荐</div><h1><button data-open="'+id+'">'+esc(x.n)+'</button></h1><div class="metarow"><span class="num" title="综合评分，满分 100">'+icon('star')+score(x)+'</span><span class="sep"></span>'+[x.year,x.kind,x.ep&&x.ep>1?x.ep+' 集':'',x.genres.slice(0,2).join(' / ')].filter(Boolean).map(esc).join('<span class="sep"></span>')+'</div><p>'+esc(desc)+'</p><div class="heroActions"><button class="btn primary" data-open="'+id+'">查看详情'+icon('arrow')+'</button>'+fav(id,'btn glass',true)+'</div></div>'
+ $('dots').innerHTML=picks.map(([id],i)=>{const v=byid.get(id);return '<button aria-label="切换到'+esc(v.n)+'" title="'+esc(v.n)+'" data-slide="'+i+'" class="'+(i===slide?'on':'')+'">'+(v.poster?'<img alt="" src="'+art(v.poster)+'">':'')+'</button>'}).join('')
+}
+$('next').onclick=()=>showHero(slide+1);$('back').onclick=()=>showHero(slide-1)
+$('hero').addEventListener('touchstart',e=>startX=e.touches[0].clientX,{passive:true})
+$('hero').addEventListener('touchend',e=>{let delta=e.changedTouches[0].clientX-startX;if(Math.abs(delta)>60)showHero(slide-(Math.sign(delta)))},{passive:true})
+const years=[...new Set(items.map(x=>Number(x.year)).filter(y=>Number.isInteger(y)&&y>=1000&&y<=9999))].sort((a,b)=>b-a)
+const yearBounds=years.length?Array.from({length:years[0]-years.at(-1)+1},(_,i)=>years[0]-i):[]
+const options=[
+ ['watch','观看状态',[['','全部状态'],['unseen','未看完'],['seen','看过'],['start','正在看'],['own','已入库'],['gaps','有缺集'],['missing','未入库'],['manual','手动看过'],['jobs','有下载记录']]],
+ ['year','年份',[['','全部年份'],['range','自定义区间'],...years.filter(y=>y>=2000).map(y=>[y,y+' 年']),['old','2000 年以前'],...years.filter(y=>y<2000).map(y=>[y,y+' 年'])]],
+ ['kind','形式',[['','全部形式'],...[...new Set(items.map(x=>x.kind))].map(k=>[k,k])]],
+ ['min','综合评分',[['','不限分数'],...['85','80','75','70','65','60'].map(x=>[x,x+' 分及以上'])]],
+ ['state','播出状态',[['','全部状态'],...Object.entries(statuses).filter(([v])=>items.some(x=>x.st===v))]],
+ ['scope','数据覆盖',[['','全部条目'],['discovered','网盘补录'],['series','系列作品'],['verified','已核对片源'],['full','四站评分齐全'],['part','部分评分缺失'],['ai','有 AI 标签'],['empty','暂无 AI 标签'],['char','有角色资料'],['solid','评分可信度高']]],
+ ['level','内容标记',[['','全部标记'],['1','福利番'],['strong','强佐证福利'],['maybe','仅福利候选'],['broad','含福利候选'],['3','里番'],['2','成人相关'],['disputed','分级有争议'],['hide','排除敏感标记'],['0','无相关标记']]]
+]
+const selectOptions=values=>values.map(([v,label])=>'<option value="'+esc(v)+'">'+esc(label)+'</option>').join('')
+$('selectors').innerHTML=options.map(([id,title,values])=>{
+ const select='<select id="f-'+id+'">'+selectOptions(values)+'</select>'
+ if(id!=='year')return '<label>'+title+select+'</label>'
+ const yearsHTML=selectOptions(yearBounds.map(y=>[y,y]))
+ return '<div id="yearField"><div class="yearHead"><label id="yearTitle" for="f-year">年份</label><button type="button" id="yearMode" class="textbtn" aria-controls="yearRange" aria-expanded="false">选区间</button></div>'+select+
+  '<div id="yearRange" role="group" aria-label="年份区间" hidden><select id="yearFrom" aria-label="起始年份"><option value="">起始</option>'+yearsHTML+
+  '</select><span aria-hidden="true">至</span><select id="yearTo" aria-label="结束年份"><option value="">结束</option>'+yearsHTML+'</select></div></div>'
+}).join('')
+const yearSelect=$('f-year'),yearFrom=$('yearFrom'),yearTo=$('yearTo')
+function yearMode(range,single=''){
+ yearSelect.hidden=range
+ $('yearRange').hidden=!range
+ $('yearMode').textContent=range?'选单年':'选区间'
+ $('yearMode').setAttribute('aria-expanded',String(range))
+ $('yearTitle').htmlFor=range?'yearFrom':'f-year'
+ $('yearTitle').textContent=range?'年份区间':'年份'
+ yearSelect.value=range?'range':single
+ if(yearSelect.selectedIndex<0)yearSelect.value=''
+ yearFrom.value=range&&/^\d{4}$/.test(single)?single:''
+ yearTo.value=range&&single==='old'?'1999':''
+}
+$('yearMode').onclick=()=>{
+ const range=yearSelect.value!=='range'
+ yearMode(range,range?yearSelect.value:yearFrom.value===yearTo.value?yearFrom.value:'')
+ render()
+ const target=range?yearFrom:yearSelect
+ target.focus({preventScroll:true})
+}
+function selectedYears(){
+ const from=yearFrom.value,to=yearTo.value
+ if(!from&&!to)return null
+ const label=from&&to?(from===to?from+' 年':from+'–'+to+' 年'):from?from+' 年起':'截至 '+to+' 年'
+ return {from:Number(from||0),to:Number(to||9999),label}
+}
+function matchYear(x,value){
+ const y=Number(x.year)
+ if(!y)return false
+ if(typeof value==='object')return y>=value.from&&y<=value.to
+ return value==='old'?y<2000:y===Number(value)
+}
+let section='all',genre='',selected=new Set(),pg=1,shown=[],batch=24
+const headings={all:'全部番剧',saved:'我的收藏',history:'最近浏览'}
+const checks={discovered:x=>!!x.discovered,series:x=>!!x.seriesKey,verified:x=>!!x.coverage,full:x=>x.r.every(r=>r[0]&&r[1]),part:x=>!checks.full(x),ai:x=>x.labels.length,empty:x=>!x.labels.length,char:x=>x.cast.length,solid:x=>x.c>=.75}
+const filters={year:matchYear,kind:(x,v)=>x.kind===v,min:(x,v)=>x.s>=Number(v),state:(x,v)=>x.st===v,scope:(x,v)=>checks[v](x),level:contentFilter}
+function setPanel(show){
+ $('filters').hidden=!show;$('toggle').setAttribute('aria-expanded',String(show))
+ if(show)$('aichoice').before($('picked'))
+ else $('filters').after($('picked'))
+ filterInfo()
+}
+$('notice').textContent='福利番需多项依据，强佐证还需短评支持。里番限 AniList 或 MAL 明确标为 Hentai 的作品。成人相关可与福利番重叠，具体版本需另行核对。'
+const tagCounts=new Map()
+for(const x of items)for(const t of x.labels)tagCounts.set(t,(tagCounts.get(t)||0)+1)
+const tagGroup=t=>D.tagGroups?.[t]||'其他'
+const tagOrder=['恋爱进展','人物关系','成长与选择','冒险与战斗','世界设定','悬疑与叙事','日常与兴趣','气氛与情感','制作口碑','观众提醒']
+const tagKinds=[...new Set([...tagOrder,...[...alltags].map(tagGroup)])].filter(g=>[...alltags].some(t=>tagGroup(t)===g))
+const groupsEl=document.createElement('div')
+groupsEl.id='tagKinds';groupsEl.className='chips';groupsEl.setAttribute('role','group');groupsEl.setAttribute('aria-label','标签分类')
+$('tags').before(groupsEl)
+const aiStatus=$('aichoice').querySelector('small')
+const clearAI=document.createElement('button')
+clearAI.id='clearAI';clearAI.className='textbtn';clearAI.textContent='清空标签'
+aiStatus.after(clearAI)
+groupsEl.innerHTML=tagKinds.map(g=>'<button type="button" data-group="'+esc(g)+'" aria-controls="tags">'+esc(g)+icon('down')+'</button>').join('')
+function showGroup(g=''){
+ for(const b of groupsEl.children)b.setAttribute('aria-expanded',String(b.dataset.group===g))
+ const tags=$('tags')
+ tags.hidden=!g
+ tags.setAttribute('aria-label',g||'AI 标签')
+ tags.setAttribute('role','group')
+ tags.innerHTML=g?[...alltags].filter(t=>tagGroup(t)===g).sort((a,b)=>tagCounts.get(b)-tagCounts.get(a)||a.localeCompare(b,'zh')).map(t=>'<button data-tag="'+esc(t)+'" title="全库 '+tagCounts.get(t)+' 部">'+esc(t)+' <small>'+tagCounts.get(t)+'</small></button>').join(''):''
+}
+showGroup()
+$('genres').innerHTML=['全部',...Object.values(genres)].map(g=>'<button data-genre="'+(g==='全部'?'':esc(g))+'">'+esc(g)+'</button>').join('')
+function filterInfo(){
+ const active=options.map(([id])=>[id,id==='year'&&yearSelect.value==='range'?selectedYears():$('f-'+id).value]).filter(([,v])=>v)
+ const chips=active.map(([id,value])=>[id,value.label||$('f-'+id).selectedOptions[0].text])
+ const query=$('q').value.trim()
+ if(genre)chips.unshift(['genre',genre])
+ if(query)chips.unshift(['query','搜索「'+query+'」'])
+ for(const t of selected)chips.push(['tag',t])
+ $('toggle').classList.toggle('applied',!!chips.length);$('active').textContent=chips.length||''
+ aiStatus.textContent=selected.size?'已选 '+selected.size+' 项':'不限'
+ clearAI.hidden=!selected.size
+ const level=$('f-level').value
+ const keep=level&&chips.length>1?'<button class="textbtn" id="keepLevel">'+(level==='maybe'?'只看福利候选':'只保留内容标记')+'</button>':''
+ const reset=$('filters').hidden?'<button class="textbtn reset">重置筛选</button>':''
+ $('picked').innerHTML=chips.length?chips.map(([key,t])=>'<button data-drop="'+key+'" data-value="'+esc(t)+'" aria-label="移除'+esc(t)+'"><span>'+esc(t)+'</span>'+icon('x')+'</button>').join('')+keep+reset:''
+ for(let b of $$('[data-tag],[data-genre]')){
+  const on=b.dataset.tag?selected.has(b.dataset.tag):genre===b.dataset.genre;b.classList.toggle('chosen',on);b.setAttribute('aria-pressed',on)
+ }
+ return active
+}
+function cover(x,card){
+ const hide=masked(x)&&!revealed.has(x.id)
+ const overlay=card?'<span class="score'+(x.s>=85?' top':'')+'" title="综合分 / 100">'+icon('star')+score(x)+'</span>':''
+ const common='<span aria-hidden="true" class="placeholder">'+esc(x.n)+'</span>'+(x.poster?'<img alt="'+esc(x.n)+'封面" loading="'+(card?'lazy':'eager')+'" decoding="async" src="'+art(x.poster)+'">':'')
+ const msg='<span class="placeholder restricted">'+icon('hide')+esc(contentName(x))+'</span>'
+ return '<span class="cover">'+(hide?msg:common)+overlay+'</span>'
+}
+function card(x){
+ let sub=[x.year,x.seriesKey?seasonTitle(x):'',...x.genres.slice(0,x.seriesKey?1:2)].filter(Boolean)
+ return '<article class="card"><button class="openCard" data-open="'+x.id+'" title="'+esc(x.n)+'">'+cover(x,true)+'<b>'+esc(x.n)+'</b><span class="sub">'+esc(sub.join('  ·  '))+'</span></button>'+fav(x.id)+'</article>'
+}
+function draw(){
+ const pages=Math.ceil(shown.length/batch)
+ pg=Math.min(pg,pages||1)
+ $('shelf').innerHTML=shown.slice((pg-1)*batch,pg*batch).map(card).join('')
+ $('nothing').hidden=shown.length>0
+ if(!shown.length){
+  const empty=(section==='saved'&&!saved.size)||(section==='history'&&!historyIds.length)
+  $('nothing').innerHTML=empty?'<h3>'+(section==='saved'?'还没有收藏':'还没有浏览记录')+'</h3><p>'+(section==='saved'?'点封面上的书签，喜欢的番剧就会出现在这里。':'打开番剧详情后，最近看过的作品会出现在这里。')+'</p><button class="primary btn" data-page="all">去发现番剧</button>':'<h3>没有找到匹配的番剧</h3><p>试试减少筛选条件或使用更短的片名。</p><button class="primary btn reset">清除条件</button>'
+ }
+ let indices=[]
+ for(let i=1;i<=pages;i++)if(i===1||i===pages||Math.abs(pg-i)<=1||pg<=2&&i<=4||pg>=pages-1&&i>=pages-3)indices.push(i)
+ $('pager').innerHTML=pages<2?'':'<button aria-label="上一页" data-pg="'+(pg-1)+'" '+(pg===1?'disabled':'')+'>'+icon('left')+'</button>'+indices.map((p,i)=>(i&&p>indices[i-1]+1?'<span>…</span>':'')+'<button data-pg="'+p+'" class="'+(pg===p?'chosen':'')+'" '+(pg===p?'aria-current="page"':'')+'>'+p+'</button>').join('')+'<button aria-label="下一页" data-pg="'+(pg+1)+'" '+(pg===pages?'disabled':'')+'>'+icon('right')+'</button>'
+}
+function render(resetPage=true){
+ if(resetPage)pg=1
+ const q=$('q').value.trim().split(/\s+/).map(normalize).filter(Boolean),sort=$('sort').value
+ const active=filterInfo()
+ const hadHero=!$('hero').hidden
+ $('hero').hidden=section!=='all'||!!q.length||!picks.length||!!genre||!!active.length||!!selected.size||sort!=='smart'||pg!==1
+ $('heading').textContent=q.length?'搜索结果':headings[section]
+ $('library').classList.toggle('historyPage',section==='history')
+ activity.paint()
+ $('clearHistory').hidden=section!=='history'||!historyIds.length
+ $('sort').options[0].text=section==='history'?'浏览时间':section==='saved'?'收藏时间':'推荐排序'
+ let base=section==='all'?items:(section==='saved'?[...saved].reverse():historyIds).map(id=>byid.get(id)).filter(Boolean)
+ shown=base.filter(x=>(!genre||x.genres.includes(genre))&&q.every(v=>matches(x,v))&&[...selected].every(t=>x.t[t])&&active.every(([id,v])=>filters[id](x,v)))
+ const order={smart:(a,b)=>b.best-a.best,score:(a,b)=>b.s-a.s,new:(a,b)=>String(b.date||'').localeCompare(String(a.date||'')),early:(a,b)=>String(a.date||'9999').localeCompare(String(b.date||'9999')),votes:(a,b)=>b.votes-a.votes,trust:(a,b)=>b.c-a.c||b.s-a.s}
+ if(sort!=='smart'||section==='all')shown.sort(order[sort])
+ if(q.length&&sort==='smart'){
+  const rel=x=>q.reduce((n,t)=>n+(normalize(x.n)===t?10:x.nameSearch.includes(t)?3:0),0)
+  shown.sort((a,b)=>rel(b)-rel(a))
+ }
+ $('total').textContent=fmt(shown.length)+' 部'
+ draw();personal.paint()
+ if(hadHero&&$('hero').hidden&&scrollY>80)scrollLibrary()
+}
+function reset(keepLevel=false){
+ selected.clear();showGroup();genre='';$('q').value=''
+ yearMode(false)
+ if(!keepLevel)$('sort').value='smart'
+ for(const [key] of options)if(!keepLevel||key!=='level')$('f-'+key).value=''
+ render()
+}
+function navigate(s){section=s;if(s!=='all')activity.kick();$$('#nav button').forEach(b=>b.classList.toggle('current',b.dataset.page===s));setPanel(false);$('genres').classList.remove('open');reset();window.scrollTo(0,0)}
+function scrollLibrary(){const y=$('library').getBoundingClientRect().top+scrollY-document.querySelector('.mast').offsetHeight;window.scrollTo(0,Math.max(y,0))}
+const sites=['AniList','MyAnimeList','Bangumi','TMDB'],urls=['https://anilist.co/anime/','https://myanimelist.net/anime/','https://bgm.tv/subject/','https://www.themoviedb.org/']
+const ext=' target="_blank" rel="noreferrer noopener"'
+function ratings(x){
+ return '<div class="ratings">'+x.r.map(([s,n,date,scope],i)=>{
+  const id=String(x.ids[i]||''),link=/^(?:\d+|(?:tv|movie)\/\d+(?:\/season\/\d+)?)$/.test(id)
+  const content='<strong>'+sites[i]+(link?icon('link'):'')+'</strong><b>'+(s&&n?Number(s.toFixed(2)):'—')+' <small>/ '+(i===0?100:10)+'</small></b><small>'+(s&&n?fmt(n)+' 人评分':'暂无有效评分')+'</small><small>'+esc(date||'')+'</small><small>'+(scope==='series'?'全剧参考':scope==='segment'?'分篇参考':s&&n?'计入综合分':'')+'</small>'
+  return link?'<a class="rating" href="'+urls[i]+id+'"'+ext+'>'+content+'</a>':'<div class="rating">'+content+'</div>'
+ }).join('')+'</div>'
+}
+function info(x){
+ let syn=esc(x.intro)||(D.starter?'当前使用精简索引。运行元数据更新后可显示简介和角色资料。':'暂无剧情简介。')
+ const cut=x.intro.length>225
+ if(cut)syn=esc(x.intro.slice(0,218))+'… <button id="readall" class="textbtn">展开全文</button>'
+ return '<h3>剧情简介　<small>'+esc(x.source||'')+'</small></h3><p id="summary">'+syn+'</p><h3>四站评分</h3>'+ratings(x)+'<p class="note">各站评分人数可能重合。全剧分和分篇分仅供参考，不计入本季综合分。</p><h3>作品资料</h3><p>'+[x.date&&'开播日期　'+esc(x.date),x.studio.length&&'动画制作　'+esc(x.studio.join(' / ')),x.dur&&'时长　'+esc(x.dur)+' 分钟','统一编号　bgm:'+x.id+'　 匹配把握'+grade(x.conf),x.alt.length&&'别名　'+esc(x.alt.join(' / '))].filter(Boolean).join('<br>')+'</p>'+(x.flags.length?'<h3>内容标记　<small>'+esc([x.lvl>=2?levels[x.lvl]:'',welfare[x.wt],x.disputed?'分级有争议':''].filter(Boolean).join(' · '))+'</small></h3><p>'+esc(x.flags.join('　 /　 '))+'</p><p class="note">按作品条目判断，不能确认当前文件的剪辑版本。单独的成人标记或用户标签不足以判为里番。</p>':'')
+}
+function tabBody(index){
+ tab=index
+ const x=cur
+ $$('#dialog [data-tab]').forEach(b=>{b.classList.toggle('current',+b.dataset.tab===index);b.setAttribute('aria-pressed',+b.dataset.tab===index)})
+ let html=''
+ if(index===0)html=info(x)
+ if(index===1)html=x.cast.map(([n,s])=>'<div class="role"><h3>'+esc(n)+'</h3><p>'+esc(s)+'</p></div>').join('')+'<p class="note">'+(x.cast.length?'来自 Bangumi 角色简介。每部最多展示 4 名主要角色，资料可能透露剧情。':'这部作品暂无主要角色简介。')+'</p>'
+ if(index===2)html='<p>本地 BGE 分析了 '+(x.read.s||0)+' 份简介、'+(x.read.c||0)+' 份角色资料和 '+(x.read.r||0)+' 条短评。同时参考 AniList、MAL 与 Bangumi。只列平台名的标签来自站点分类。口碑标签至少有两条不同短评支持，可能存在分歧。</p>'+(x.labels.map(t=>{
+   const [confidence,e]=x.t[t]
+   return '<div class="airow"><div class="evidence"><b>'+esc(t)+'</b><small>'+esc(tagGroup(t))+' · 把握'+grade(confidence)+'</small></div><p class="note">'+Object.entries(e).map(([type,n])=>({a:'AniList',b:'Bangumi',m:'MAL'}[type]||({c:'角色资料',r:'观众短评',s:'剧情简介'})[type]+' × '+n)).join('　')+'</p></div>'
+ }).join('')||'<p class="note">目前没有足够的证据生成标签。</p>')
+ $('section').innerHTML=html
+ if($('readall'))$('readall').onclick=()=>$('summary').textContent=x.intro
+}
+function present(){
+ const d=$('dialog')
+ if(!d.open)d.showModal()
+ $('detail').scrollTop=0;$('close').focus({preventScroll:true})
+}
+const discovery=D.discovery||{},bundles=new Map()
+for(const x of items)if(x.seriesKey){
+ if(!bundles.has(x.seriesKey))bundles.set(x.seriesKey,[])
+ bundles.get(x.seriesKey).push(x)
+}
+for(const rows of bundles.values())rows.sort((a,b)=>(a.seasonNo||999)-(b.seasonNo||999)||a.partStart-b.partStart||String(a.date).localeCompare(String(b.date)))
+const discItems=items.filter(x=>x.discovered).sort((a,b)=>String(b.date).localeCompare(String(a.date)))
+const seasonTitle=x=>{
+ if(!x.seasonNo)return x.kind||'特别篇'
+ const dup=bundles.get(x.seriesKey)?.filter(v=>v.seasonNo===x.seasonNo)||[]
+ return '第 '+x.seasonNo+' 季'+(dup.length>1?' · 第 '+(dup.indexOf(x)+1)+' 部分':'')
+}
+const ranges=ns=>{
+ let out=[]
+ for(let i=0;i<ns.length;){
+  let j=i
+  while(j+1<ns.length&&ns[j+1]===ns[j]+1)j++
+  out.push(''+ns[i]+(i===j?'':'–'+ns[j]));i=j+1
+ }
+ return out.join('、')
+}
+function openDiscovery(){
+ cur=null
+ const s=personal.inventory?.()||discovery.status||{},stats=s.states||{},checked=(stats.done||0)+(stats.expired||0)+(stats.review||0)
+ const progress=Math.min(100,100*checked/(s.total||1))
+ const scanMode=s.interval===1?'加速巡检中 · 每秒最多 1 次':s.interval===2?'加速巡检中':'低频巡检中'
+ const reasons={day:'今日额度用完',hour:'小时额度用完',busy:'等待下载或同步结束',verify:'暂停中，需核对夸克登录或验证',network:'网络异常，冷却中',rate:'访问受限，冷却中',idle:'本轮结束，等待下次巡检',ready:'等待巡检',interval:scanMode,scanning:scanMode}
+ const reason=(Date.now()/1000-(s.at||0)>600?'上次记录 · ':'')+(reasons[s.reason]||'等待下一批')
+ const review=discovery.review||[]
+ const stamp=n=>new Date(n*1000).toLocaleString('zh-CN',{hour12:false,month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})
+ const next=['rate','network','hour','day'].includes(s.reason)&&s.until>Date.now()/1000?' · 最早 '+stamp(s.until)+' 再检查':''
+ const preview=(x,note)=>'<button type="button" class="newRow" data-open="'+x.id+'"><span><strong>'+esc(x.n)+'</strong><small>'+esc([x.year,seasonTitle(x),note].filter(Boolean).join('  ·  '))+'</small></span>'+icon('right')+'</button>'
+ $('detail').innerHTML='<div class="about discover"><h2 id="dialogName">系列发现</h2><div class="scanhead"><div><b>'+fmt(checked)+' / '+fmt(s.total||0)+' 条分享</b><span>'+esc(reason+next)+'</span></div><progress max="100" value="'+progress+'"></progress><small>已读 '+(stats.done||0)+'　失效 '+(stats.expired||0)+'　需核对 '+(stats.review||0)+'　稍后重试 '+(stats.deferred||0)+'</small><p>巡检只读目录，不转存或下载。片源集数根据文件名识别，实际可用性以预览为准。</p><small>进度记录 '+(s.at?stamp(s.at):'待更新')+'　资料更新 '+(discovery.at?stamp(discovery.at):'待更新')+'</small></div><div class="discTabs"><button data-disctab="new" aria-pressed="true">已补录 '+discItems.length+'</button><button data-disctab="review" aria-pressed="false">待核对 '+review.length+'</button></div><div id="discNew">'+(discItems.map(x=>preview(x,x.infoOnly?'仅资料与片源':x.coverage?.length+' 集有源')).join('')||'<p>尚无新增条目</p>')+'</div><div id="discReview" hidden><p>以下内容未自动关联。点击可查看原作品，同一目录可能包含不同版本。</p>'+(review.map(r=>byid.has(r.id)?preview(byid.get(r.id),r.reason+(r.season?' · 疑似第 '+r.season+' 季':'')):'<p>'+esc(r.reason)+'</p>').join('')||'<p>暂无待核对内容</p>')+'</div></div>'
+ present()
+}
+function showCases(k){
+ $('discNew').hidden=k!=='new';$('discReview').hidden=k!=='review'
+ for(const b of $$('[data-disctab]'))b.setAttribute('aria-pressed',String(b.dataset.disctab===k))
+}
+function seasons(x,refresh=false){
+ const arr=bundles.get(x.seriesKey)||(x.coverage?[x]:[])
+ if(!arr.length)return
+ let el=$('seriesBox')
+ if(!el){
+  if(refresh)return
+  el=document.createElement('section');el.id='seriesBox';el.setAttribute('aria-label','系列作品')
+  document.querySelector('.profile').after(el)
+ }
+ const lines=arr.map(v=>{
+  const lib=personal.season?.(v.id)
+  const have=lib?.total||0,watched=lib?.done?'已看完':lib?.seen?'看过':lib?.count?'已看 '+lib.count+' 集':'未看'
+  const cov=v.coverage?.length,goal=v.ep||0
+  const avail=cov?'片源 '+cov+(goal?' / '+goal:'')+' 集':goal?'共 '+goal+' 集 · 待核对':'片源待核对'
+  return '<button class="sCard" data-open="'+v.id+'" '+(v===x?'aria-current="true" disabled':'')+' title="'+esc(v.n)+'"><span><b>'+esc(seasonTitle(v))+'</b><small>'+esc(v.year)+'</small></span><strong>'+esc(avail)+'</strong><small>'+esc(lib?'入库 '+have+' · '+watched:v.discovered?'网盘补录':'查看详情')+'</small></button>'
+ }).join('')
+ const eligible=personal.plan?.(arr)||[]
+ const note=x.coverage?.length?'<div class="sFoot"><span>'+esc(x.discovered?'自动补录 · ':'')+esc(x.shareCount)+' 个分享 · '+(x.seasonNo?'片源第 '+esc(ranges(x.coverage))+' 集':'已定位片源')+(x.infoOnly?' · 仅展示资料':'')+'</span></div>':''
+ const html='<header><b>'+icon('library')+' 系列作品 <small>'+arr.length+'</small></b>'+(eligible.length>1?'<button type="button" class="textbtn" data-batch="'+x.id+'">补齐系列</button>':'')+'<button type="button" class="textbtn" data-discover="true">系列发现 '+icon('right')+'</button></header><div class="sCards">'+lines+'</div>'+note
+ if(el.lastRender===html)return
+ el.lastRender=html;el.innerHTML=html
+}
+function startBatch(id){
+ const rows=bundles.get(byid.get(+id)?.seriesKey)
+ if(rows)personal.batch(rows)
+}
+
+function open(id){
+ cur=byid.get(id);if(!cur)return
+ const x=cur
+ historyIds=[id,...historyIds.filter(k=>k!==id)].slice(0,150);activity.enqueue('visit',id)
+ const facts=[x.year,x.kind,x.ep&&x.kind!=='剧场版'?x.ep+' 集':'',statuses[x.st]].filter(Boolean)
+ $('detail').innerHTML='<div class="profile">'+(x.poster&&!masked(x)?'<img class="glow" alt="" aria-hidden="true" src="'+art(x.poster)+'">':'')+'<div id="profileArt">'+cover(x,false)+(masked(x)?'<button id="unmask" class="textbtn" style="margin:9px 0">'+(revealed.has(x.id)?'收起封面':'显示封面')+'</button>':'')+'</div><div><h2 id="dialogName">'+esc(x.n)+'</h2><div class="jname">'+esc(x.j===x.n?x.alt[0]:x.j)+'</div><div class="facts">'+facts.map(esc).join('<span class="sep"></span>')+'</div><div class="infotags">'+x.genres.map(g=>'<span>'+esc(g)+'</span>').join('')+(x.lvl===2?'<span class="risk">成人相关</span>':x.wt===1?'<span>福利候选</span>':x.wt===3?'<span>强佐证</span>':'')+'</div><div class="numline"><span class="num">'+icon('star')+score(x)+'</span><small>综合分 · 可信度'+grade(x.c)+'</small>'+fav(id,'btn primary',true)+'</div></div></div><div class="tabline">'+['概览与评分','角色资料 '+x.cast.length,'AI 标签 '+x.labels.length].map((t,i)=>'<button data-tab="'+i+'">'+t+'</button>').join('')+'</div><div id="section" class="section"></div>'
+ tabBody(0);personal.profile(x);seasons(x);present()
+}
+function about(){
+ cur=null;const m=D.metrics
+ $('detail').innerHTML='<div class="about"><h2 id="dialogName">关于番屿</h2><p>'+(location.protocol==='file:'?'本地快照':'番屿 · Fanyu')+'　'+esc(D.time.replace('T',' '))+'</p><h3>作品与来源</h3><p>'+fmt(m.entries)+' 条资源中，'+fmt(m.matched)+' 条已匹配，含网盘补录 '+(discovery.added||0)+' 部，去重后有 '+fmt(m.works)+' 个作品及分季条目。'+fmt(m.four_ids)+' 个具备四站编号，'+fmt(m.complete_scores)+' 个有四站评分和人数，'+fmt(m.ai_labeled)+' 个有 AI 标签。点击详情中的各站评分可访问原条目。</p><details><summary>另有 '+m.hold+' 条资源待核对</summary><ol>'+D.pending.map(v=>'<li>'+esc(v)+'</li>').join('')+'</ol></details><h3>评分与排序</h3><p>综合分满分 100。按站点、评分人数和时效加权，小样本向 70 分收缩。可信度还参考来源分歧与匹配把握。按评分人数排序时取单一有效来源的最高人数，避免重复相加。推荐排序以人工精选开头，随后结合综合分、可信度和上映年份。</p><h3>内容和隐私</h3><p>角色与简介保留来源语言，部分为日文。内容标记参考 AniList、MyAnimeList、Bangumi 和去重短评，不能确认具体版本或年龄分级。没有标记也不保证适合所有观众。登录或连接个人片库后，收藏和最近浏览会合并到 NAS，并在设备间同步。最近浏览保留 150 部，清空后所有已连接设备都会同步清空。未连接时仅保存在本机。浏览记录独立于 Jellyfin 观看进度。</p><h3>资料来源</h3><p>'+[['AniList 周快照','https://github.com/eiryui/AniList-DB-Dump'],['Bangumi 存档','https://github.com/bangumi/Archive'],['MyAnimeList 缓存','https://github.com/personalaccount5-oss/mal-anime-data'],['TMDB','https://www.themoviedb.org/']].map(([n,u])=>'<a href="'+u+'"'+ext+'>'+n+'</a>').join('　·　')+'</p><p>图片来自 AniList 与 TMDB，版权归各自权利人所有。This product uses the TMDB API but is not endorsed or certified by TMDB.</p></div>'
+ present()
+}
+$('dialog').addEventListener('close',()=>{if(section==='history')render(false);cur=null})
+$('close').onclick=()=>$('dialog').close()
+$('dialog').addEventListener('click',e=>{if(e.target===$('dialog'))$('dialog').close()})
+$('about').onclick=$('credits').onclick=about
+$('toggle').onclick=()=>setPanel($('filters').hidden)
+$('more').onclick=()=>{let expanded=$('genres').classList.toggle('open');$('more').setAttribute('aria-expanded',expanded);filterInfo()}
+$('clearHistory').onclick=()=>{
+ const msg=activity.linked()?'清空所有已连接设备的最近浏览记录？收藏和 Jellyfin 观看进度会保留。':'清空当前浏览器中的最近浏览记录？'
+ if(confirm(msg)){historyIds=[];activity.enqueue('clear');render()}
+}
+$('q').oninput=()=>{render();window.scrollTo(0,0)}
+$('sort').onchange=()=>render()
+$('selectors').onchange=e=>{
+ if(e.target===yearSelect&&yearSelect.value==='range')yearMode(true)
+ if((e.target===yearFrom||e.target===yearTo)&&yearFrom.value&&yearTo.value&&yearFrom.value>yearTo.value){
+  const first=yearFrom.value
+  yearFrom.value=yearTo.value
+  yearTo.value=first
+  toast('已按年份先后排列')
+ }
+ render()
+ if(e.target===yearSelect&&yearSelect.hidden)yearFrom.focus({preventScroll:true})
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button,a.brand')
+ if(!b)return
+ const d=b.dataset
+ if(b.classList.contains('brand')){e.preventDefault();navigate('all')}
+ else if(d.fav)toggleFav(+d.fav)
+ else if(d.discover)openDiscovery()
+ else if(d.disctab)showCases(d.disctab)
+ else if(d.batch)startBatch(d.batch)
+ else if(d.open)open(+d.open)
+ else if(d.tab){tabBody(+d.tab);$('detail').scrollTop=0}
+ else if(d.slide)showHero(+d.slide)
+ else if(d.page)navigate(d.page)
+ else if(d.pg){pg=+d.pg;render(false);scrollLibrary()}
+ else if(d.genre!==undefined){genre=d.genre;render()}
+ else if(d.group){showGroup(b.getAttribute('aria-expanded')==='true'?'':d.group);filterInfo()}
+ else if(b.id==='clearAI'){selected.clear();render()}
+ else if(b.id==='keepLevel'){reset(true)}
+ else if(d.tag){selected.has(d.tag)?selected.delete(d.tag):selected.add(d.tag);render()}
+ else if(d.drop){if(d.drop==='tag')selected.delete(d.value);else if(d.drop==='genre')genre='';else if(d.drop==='query')$('q').value='';else if(d.drop==='year')yearMode(false);else $('f-'+d.drop).value='';render()}
+ else if(b.classList.contains('reset')){reset()}
+ else if(b.id==='unmask'&&cur){
+  if(revealed.has(cur.id))revealed.delete(cur.id);else revealed.add(cur.id)
+  $('profileArt').querySelector('.cover').outerHTML=cover(cur,false)
+  b.textContent=revealed.has(cur.id)?'收起封面':'显示封面';draw();personal.paint()
+ }
+})
+document.addEventListener('keydown',e=>{
+ if($('dialog').open||e.ctrlKey||e.metaKey||e.altKey)return
+ if(e.key==='/'&&document.activeElement!==$('q')){e.preventDefault();$('q').focus()}
+ if(e.key==='Escape'&&document.activeElement===$('q')){$('q').value='';$('q').blur();render()}
+})
+document.addEventListener('error',e=>{if(e.target.tagName==='IMG')e.target.hidden=true},true)
+$('up').onclick=()=>window.scrollTo({top:0,behavior:'smooth'})
+addEventListener('scroll',()=>$('up').hidden=scrollY<800,{passive:true})
+$('foot').textContent=(location.protocol==='file:'?'本地快照':'资料更新')+' · '+D.time.slice(0,16).replace('T',' ')
+$('loading').hidden=true;$('library').hidden=false
+const activity=createActivity()
+const personal=window.createShelfTools({$,esc,icon,byid,items,render,show:open,present,toast,activity,refreshSeries:x=>seasons(x,true)})
+if(discovery.status){
+ const entry=document.createElement('button');entry.id='scanEntry';entry.dataset.discover='true'
+ entry.innerHTML=icon('library')+'系列发现'
+ $('total').after(entry)
+}
+filters.watch=(x,v)=>personal.match(x,v)
+$('hero').addEventListener('click',()=>queueMicrotask(personal.paint))
+$('dots').addEventListener('animationend',e=>{if(e.animationName==='heroTimer'){showHero(slide+1);personal.paint()}})
+showHero(0);render()
+})()
