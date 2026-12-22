@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>系统设置 · 番屿</title>
+<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/console.css">
+<script defer src="/console.js"></script></head>
+<body>
+<main id="gate" hidden>
+<form id="auth" class="panel">
+  <a class="brand" href="/"><img src="/mark.svg" alt="">番屿</a>
+  <h1 id="authTitle">登录番屿</h1>
+  <p id="authHint">输入管理密码，继续浏览你的番剧库。</p>
+  <label id="setupField" hidden>首次设置码<input id="code" spellcheck="false" autocomplete="one-time-code" placeholder="在容器启动日志中查看"></label>
+  <label>管理密码<input type="password" required id="pass" autocomplete="current-password" maxlength="128"></label>
+  <label id="confirmField" hidden>再次输入密码<input type="password" id="confirm" autocomplete="new-password" maxlength="128"></label>
+  <button class="primary" id="submit">登录</button>
+  <small role="alert" id="authError"></small>
+</form>
+</main>
+<div id="dashboard" hidden>
+<header><div class="wrap bar">
+<a class="brand" href="/"><img src="/mark.svg" alt="">番屿</a>
+<span class="divider"></span><b>系统设置</b>
+<a class="back" href="/">返回番剧库 <span>↗</span></a><button id="logout">退出</button>
+</div></header>
+<main class="wrap workspace">
+ <aside>
+ <h2>服务管理</h2>
+ <nav>
+  <button data-tab="services" class="active"><i data-symbol="link"></i>服务连接</button>
+  <button data-tab="transfer"><i data-symbol="download"></i>下载与存储</button>
+  <button data-tab="tasks"><i data-symbol="clock"></i>后台任务</button>
+ </nav>
+ <div class="library"><span class="dot"></span> 本地番剧库<strong id="titles">—</strong><small>作品及分季条目</small></div>
+ </aside>
+ <div class="stack">
+ <div class="top"><div><h1 id="sectionTitle">服务连接</h1><p id="intro">按需连接自己的媒体库和网盘，密钥只保存在当前实例。</p></div><button class="primary" id="save">保存设置</button></div>
+ <section id="services">
+  <article class="panel">
+   <div class="head"><i class="service jf" data-symbol="jellyfin"></i><div><h3>Jellyfin</h3><p>同步入库、观看进度和每季缺集</p></div><span class="badge" id="jfStatus">未配置</span></div>
+   <div class="formgrid">
+    <label class="wide">服务器地址<input id="url" type="url" placeholder="http://jellyfin:8096" autocomplete="off"></label>
+    <label>用户名<input id="user" autocomplete="off" placeholder="媒体库账号"></label>
+    <label>密码<input id="password" type="password" autocomplete="new-password" placeholder="请输入密码"></label>
+    <label>剧集库名称<input id="tv" list="libraries" placeholder="动漫"></label>
+    <label>电影库名称<input id="movies" list="libraries" placeholder="多个库名用英文逗号分隔"></label>
+    <datalist id="libraries"></datalist>
+   </div>
+   <div class="actions"><button class="outline" id="testJellyfin">测试连接</button><button class="plain" id="sync">立即同步</button><button class="remove" id="clearJellyfin">断开连接</button><small id="jfNote"></small></div>
+  </article>
+  <article class="panel">
+   <div class="head"><i class="service quark" data-symbol="quark"></i><div><h3>夸克网盘</h3><p>扫码绑定账号，登录过期时可在网页续登</p></div><span class="badge" id="qStatus">未绑定</span></div>
+   <div class="actions"><button class="outline" id="qr"><i data-symbol="qr"></i>扫码登录</button><button class="plain" id="checkQuark">检查登录</button><button class="remove" id="clearQuark">解除绑定</button></div>
+   <details><summary>使用 Cookie 配置</summary><label>夸克 Cookie<input type="password" id="cookie" placeholder="粘贴完整 Cookie，保存后不再显示" autocomplete="new-password"></label></details>
+   <small id="qNote"></small>
+  </article>
+  <article class="panel">
+   <div class="head"><i class="service tm" data-symbol="film"></i><div><h3>TMDB</h3><p>补充作品资料、评分与中文集标题</p></div><span class="badge" id="tStatus">未配置</span></div>
+   <div class="inline"><label>API Key（v3）<input id="tmdb" type="password" placeholder="请输入 API Key" autocomplete="new-password"></label><button class="outline" id="testTmdb">测试连接</button><button class="remove" id="clearTmdb">移除</button></div>
+   <small id="tNote"></small>
+  </article>
+ </section>
+ <section id="transfer" hidden>
+  <article class="panel"><div class="head"><i class="service jf" data-symbol="folder"></i><div><h3>媒体目录</h3><p>目录名相对于容器挂载的 /media，已有文件会跳过。</p></div></div>
+  <div class="formgrid">
+   <label>剧集子目录<input id="tvDir"></label><label>电影子目录<input id="movieDir"></label>
+   <label class="wide">Jellyfin 内的剧集路径<input id="jfPath" placeholder="/media/tv"></label>
+  </div><p id="paths"></p></article>
+  <article class="panel"><label class="switch"><span><strong>允许按需下载</strong><small>需要 Jellyfin 和夸克。允许从详情页提交下载、补集及追更任务。</small></span><input type="checkbox" id="download"></label>
+  <p>默认关闭。启用后只处理你提交的任务及其后续追更或等源补齐。只保存你有权使用的资源。</p></article>
+ </section>
+ <section id="tasks" hidden>
+  <article class="panel"><div class="head"><i class="service tm" data-symbol="spark"></i><div><h3>作品资料与 AI 标签</h3><p id="modelNote"></p></div></div>
+  <label class="switch"><span><strong>每天自动刷新</strong><small>首次会获取模型与多平台数据库，需要数 GB 空间，可能持续数小时。</small></span><input id="refresh" type="checkbox"></label>
+  <div class="actions"><button class="outline" data-job="refresh">立即更新</button><small id="refreshNote"></small></div></article>
+  <article class="panel"><div class="head"><i class="service quark" data-symbol="folder"></i><div><h3>网盘巡检与系列发现</h3><p>只读分享目录，发现其他季度或片源后不自动下载。</p></div></div>
+  <label class="switch"><span><strong>低频巡检</strong><small>首次至少间隔 5 秒。命中限流或验证会暂停。</small></span><input id="scan" type="checkbox"></label>
+  <p id="scanNote"></p><div class="actions"><button class="outline" data-job="series">识别系列</button><button id="resume" data-job="retryScan">继续巡检</button><small id="seriesNote"></small></div></article>
+  <article class="panel"><div class="head"><i class="service jf" data-symbol="heart"></i><div><h3>为你推荐</h3><p>从 Jellyfin 观看记录中寻找相似的未看作品。</p></div></div>
+  <label class="switch"><span><strong>自动生成推荐</strong><small>每 6 小时计算一次。结果显示在首页「推荐」里。</small></span><input id="recommend" type="checkbox"></label>
+  <div class="actions"><button class="outline" data-job="recommend">生成推荐</button><small id="recommendNote"></small></div></article>
+ </section>
+ <footer>番屿 · Fanyu <span>本地部署</span></footer>
+ </div>
+</main>
+</div>
+<dialog id="qrBox"><h2>扫码登录夸克</h2><p>打开手机夸克扫码，并确认登录本机番屿。</p><img id="qrImage" hidden alt="夸克登录二维码"><p id="qrMessage"></p><button id="again" hidden class="outline">刷新二维码</button><button id="closeQR">关闭</button></dialog>
+<div role="status" id="toast" hidden></div>
+</body></html>

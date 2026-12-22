@@ -1,0 +1,18 @@
+services:
+  fanyu:
+    build: https://github.com/Fanxiaoyao66/fanyu.git#main
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "${FANYU_PORT:-8789}:8789"
+    environment:
+      FANYU_HOSTS: "${FANYU_HOSTS:-}"
+    volumes:
+      - "${FANYU_DATA_PATH:-./runtime}:/data"
+      - "${FANYU_MEDIA_PATH:-./media}:/media"
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m
+    stop_grace_period: 30s

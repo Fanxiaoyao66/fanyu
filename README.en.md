@@ -1,19 +1,38 @@
 # Fanyu · 番屿
 
-[中文](README.md) · [Deployment guide in Chinese](SETUP.md) · [Original anime-taste CLI](CLI.md)
+[中文与功能截图](README.md) · [Deployment guide in Chinese](SETUP.md) · [Original anime-taste CLI](CLI.md)
 
-Fanyu is a self-hosted anime library with a Chinese web interface. It grew out of the anime-taste recommender. Explore titles by year range, genre and semantic tags. Compare scores, vote counts and scope across AniList, MyAnimeList, Bangumi and TMDB. Connect Jellyfin to see watch progress and missing episodes.
+Fanyu is a self-hosted anime library with a Chinese interface. Search by year range and semantic tags, compare ratings from four sites, and see which episodes you have watched or still need.
+
+[![Fanyu home and library](assets/screenshots/home.jpg)](assets/screenshots/home.jpg)
+
+## Run with Docker Compose
 
 ```bash
 git clone https://github.com/Fanxiaoyao66/fanyu.git
 cd fanyu
-python server/fanyu.py
+docker compose up -d --build
+docker compose logs fanyu
 ```
 
-Use Python 3.11 or 3.12, or run `docker compose up -d`. Open [the local shelf](http://127.0.0.1:8789) and enter the key from `runtime/private/access.key` under **我的片库** to share bookmarks, history and manual watch marks across your own devices. The default server only listens on loopback. A single installation shares one personal library.
+You can also import [compose.nas.yaml](https://raw.githubusercontent.com/Fanxiaoyao66/fanyu/main/compose.nas.yaml) into a NAS panel that supports Git builds. Both options build the image locally. Set `FANYU_DATA_PATH` (default `./runtime`) and `FANYU_MEDIA_PATH` (default `./media`) to persistent folders before starting.
 
-The starter snapshot covers 2,399 works and seasons from the original public catalog. Browsers load posters on demand from TMDB or AniList. The optional Linux metadata pipeline builds a richer local catalog using BGE, synopsis text, character information and public comments. No model weights, personal viewing history or credentials are included. Inventory scans and downloads are off by default. Only use sources you are authorized to access.
+1. Open [localhost:8789](http://localhost:8789) or use your NAS's private IP. Enter the single-use setup code printed in the container log and create a password of at least 12 characters. All signed-in devices share one household library and administrative privileges.
+2. Open the gear menu to configure Jellyfin, Quark Drive and a TMDB v3 API key. These are optional. Check that the media mount points to the same files as Jellyfin before enabling downloads.
+3. Use **后台任务** to refresh metadata, generate recommendations or enable read-only source scans. The first full refresh downloads BGE and metadata snapshots and may take several hours. Scanning and downloading are off by default.
 
-Try `python server/anime_reco.py preview 6` after startup. The [original CLI](CLI.md) remains in `src/` for compatibility. Run `python -m unittest discover -s tests -v` to test without accounts.
+Keep `/data` private. Integration credentials are stored locally in plaintext. Use an HTTPS reverse proxy for remote access, preserve the browser's Host and Origin and set `FANYU_HOSTS` to your domain name. Avoid forwarding the HTTP port to the internet.
+
+## Screenshots
+
+The demo uses an expanded catalog and simulated viewing and library progress. The bundled snapshot contains 2,399 works and seasons.
+
+| Season and episode status | Connections |
+| --- | --- |
+| [![Episode status for Frieren](assets/screenshots/detail.jpg)](assets/screenshots/detail.jpg) | [![Configure integrations](assets/screenshots/connections.jpg)](assets/screenshots/connections.jpg) |
+
+[Filter by year and tags](assets/screenshots/filters.jpg) · [Compare ratings](assets/screenshots/ratings.jpg) · [Explore AI tags](assets/screenshots/aitags.jpg) · [Background tasks](assets/screenshots/tasks.jpg)
+
+The [native Python version](NATIVE.md) still works without Docker. Run `python -m unittest discover -s tests -v` for the offline test suite. Only use sources you are authorized to access.
 
 [GNU AGPL v3](LICENSE). This product uses the TMDB API but is not endorsed or certified by TMDB.

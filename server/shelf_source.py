@@ -15,11 +15,9 @@ def source_lock(tag):
 
 
 def qapi(*a, body=None, timeout=150):
-    cmd = (
-        ["docker", "exec"]
-        + (["-i"] if body is not None else [])
-        + [CONTAINER, "python3", "/app/config/qsync_api.py", *a]
-    )
+    from settings import quark_cmd
+
+    cmd = quark_cmd(*a, stdin=body is not None)
     lock = contextlib.nullcontext()
     if a[0] == "shelf-pick":
         lock = source_lock("pick:" + share(public_part(body["link"])) + ":" + str(body["folder"]))

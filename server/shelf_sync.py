@@ -46,6 +46,8 @@ class State(SourceWatches):
         self.imports = []
         self.pending = threading.Event()
         self.scanlock = threading.Lock()
+        self.restarting = False
+        self.manager = None
         self.busy = False
         self.error = "正在连接 Jellyfin" if JELLYFIN else ""
         self.lastAttempt = 0
@@ -104,6 +106,8 @@ class State(SourceWatches):
                 view.update(blocked=blocked, following=following)
                 enrich(idx, view)
                 with self.mutex:
+                    if self.restarting:
+                        return False
                     self.idx = idx
                     self.stamp = stamp
                     self.info = view
@@ -560,9 +564,23 @@ class State(SourceWatches):
         ):
             return 401, {"error": "请先连接个人片库"}
         act = req.get("action")
+        if self.restarting:
+            raise Reject("设置正在应用")
+        mgr = self.manager
+        qauth = None
+        if mgr and mgr.linked():
+            if act in ("quarkOpen", "quarkPoll"):
+                return 200, mgr.quark.poll(start=act == "quarkOpen")
+            qauth = mgr.quark.status(force=act == "sync")
+            if qauth["incident"] and act in ("preview", "episode", "repair", "download"):
+                return 409, dict(error="夸克登录已过期，请扫码恢复", quark=qauth)
+        if act == "picks" and mgr:
+            return 200, mgr.jobs.picks()
         if act not in ("sync", "activity", "watch", "status") and not DOWNLOADS:
             raise Reject("本机未启用下载")
         with self.mutex:
+            if self.restarting:
+                raise Reject("设置正在应用")
             if act == "activity":
                 return 200, self.activity.handle(req, self.idx)
             if act == "sync":
@@ -640,6 +658,7 @@ class State(SourceWatches):
             }
             return 200, {
                 **self.info,
+                "quark": qauth,
                 "jellyfin": bool(JELLYFIN),
                 "downloads": DOWNLOADS,
                 "inventory": inventory_status(),

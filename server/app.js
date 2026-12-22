@@ -302,7 +302,8 @@ function matchYear(x,value){
  return value==='old'?y<2000:y===Number(value)
 }
 let section='all',genre='',selected=new Set(),pg=1,shown=[],batch=24
-const headings={all:'全部番剧',saved:'我的收藏',history:'最近浏览'}
+let picksForYou=[]
+const headings={picks:'为你推荐',all:'全部番剧',saved:'我的收藏',history:'最近浏览'}
 const checks={discovered:x=>!!x.discovered,series:x=>!!x.seriesKey,verified:x=>!!x.coverage,full:x=>x.r.every(r=>r[0]&&r[1]),part:x=>!checks.full(x),ai:x=>x.labels.length,empty:x=>!x.labels.length,char:x=>x.cast.length,solid:x=>x.c>=.75}
 const filters={year:matchYear,kind:(x,v)=>x.kind===v,min:(x,v)=>x.s>=Number(v),state:(x,v)=>x.st===v,scope:(x,v)=>checks[v](x),level:contentFilter}
 function setPanel(show){
@@ -388,8 +389,8 @@ function render(resetPage=true){
  $('library').classList.toggle('historyPage',section==='history')
  activity.paint()
  $('clearHistory').hidden=section!=='history'||!historyIds.length
- $('sort').options[0].text=section==='history'?'浏览时间':section==='saved'?'收藏时间':'推荐排序'
- let base=section==='all'?items:(section==='saved'?[...saved].reverse():historyIds).map(id=>byid.get(id)).filter(Boolean)
+ $('sort').options[0].text=section==='history'?'浏览时间':section==='saved'?'收藏时间':section==='picks'?'个性化排序':'推荐排序'
+ let base=section==='all'?items:(section==='picks'?picksForYou:section==='saved'?[...saved].reverse():historyIds).map(id=>byid.get(id)).filter(Boolean)
  shown=base.filter(x=>(!genre||x.genres.includes(genre))&&q.every(v=>matches(x,v))&&[...selected].every(t=>x.t[t])&&active.every(([id,v])=>filters[id](x,v)))
  const order={smart:(a,b)=>b.best-a.best,score:(a,b)=>b.s-a.s,new:(a,b)=>String(b.date||'').localeCompare(String(a.date||'')),early:(a,b)=>String(a.date||'9999').localeCompare(String(b.date||'9999')),votes:(a,b)=>b.votes-a.votes,trust:(a,b)=>b.c-a.c||b.s-a.s}
  if(sort!=='smart'||section==='all')shown.sort(order[sort])
@@ -584,6 +585,19 @@ addEventListener('scroll',()=>$('up').hidden=scrollY<800,{passive:true})
 $('foot').textContent=(location.protocol==='file:'?'本地快照':'资料更新')+' · '+D.time.slice(0,16).replace('T',' ')
 $('loading').hidden=true;$('library').hidden=false
 const activity=createActivity()
+if(window.FANYU_MANAGED){
+ document.body.classList.add('managed')
+ $('settingsLink').hidden=false
+ fetch('/api/personal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'picks'})})
+  .then(r=>r.json()).then(d=>{
+   picksForYou=(d.ids||[]).filter(id=>byid.has(id))
+   if(picksForYou.length){
+    const option=document.createElement('button')
+    option.dataset.page='picks';option.textContent='推荐'
+    $('nav').insertBefore(option,$('nav').children[1])
+   }
+  }).catch(()=>{})
+}
 const personal=window.createShelfTools({$,esc,icon,byid,items,render,show:open,present,toast,activity,refreshSeries:x=>seasons(x,true)})
 if(discovery.status){
  const entry=document.createElement('button');entry.id='scanEntry';entry.dataset.discover='true'

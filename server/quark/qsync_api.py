@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Runs INSIDE the quark-auto-save container; reuses its Quark client + saved cookie.
+"""Private Quark client bridge for the Fanyu image or a standalone quark-auto-save container.
 
-Copy this file into the container's config volume (mounted at /app/config) so it is
-reachable at /app/config/qsync_api.py, then call via `docker exec`.
+The Fanyu image sets FANYU_QUARK_CONFIG. For the native Python deployment,
+install the script in the external container at /app/config/qsync_api.py.
 
 Actions:
   tree <root>...        list saved roots  -> {root: {exists, shows:[{name, seasons:[{name, files}]}]}}
@@ -32,7 +32,8 @@ def emit(obj):
     _REAL_OUT.write(json.dumps(obj, ensure_ascii=False) + "\n")
 
 
-CONF = "/app/config/quark_config.json"
+CONF = os.environ.get("FANYU_QUARK_CONFIG", "/app/config/quark_config.json")
+CFG_DIR = os.path.dirname(CONF)
 VIDEO = re.compile(r"\.(mkv|mp4|avi|mov|m4v|ts)$", re.I)
 ARCHIVE = re.compile(r"\.(exe|rar|7z|zip)$", re.I)
 _ARCHIVE_POLICIES = None
@@ -43,7 +44,7 @@ def archive_format(name, share_id=None, show=None):
     global _ARCHIVE_POLICIES
     if _ARCHIVE_POLICIES is None:
         try:
-            with open("/app/config/archive_formats.json", encoding="utf-8") as f:
+            with open(os.path.join(CFG_DIR, "archive_formats.json"), encoding="utf-8") as f:
                 _ARCHIVE_POLICIES = json.load(f).get("rules", [])
         except FileNotFoundError:
             _ARCHIVE_POLICIES = []
@@ -155,8 +156,11 @@ def share_detail(acc, pwd_id, stoken, fid):
 def _read_share_txt(acc, cookie, pwd_id, stoken, fid, token):
     # save a share txt into a temp account folder, download, return its text, cleanup
     try:
-        acc.mkdir("/__pwtmp")
-        r = retry(lambda: acc.get_fids(["/__pwtmp"]))
+        import secrets
+
+        temp = "/__fanyu/pw-" + secrets.token_hex(12)
+        acc.mkdir(temp)
+        r = retry(lambda: acc.get_fids([temp]))
         tf = r[0]["fid"] if r else None
         if not tf:
             return ""
@@ -173,9 +177,7 @@ def _read_share_txt(acc, cookie, pwd_id, stoken, fid, token):
                 ck = cookie + ("; " + tck if tck else "")
                 req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0", "Cookie": ck})
                 out = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
-        if lst:
-            acc.delete([it["fid"] for it in lst])
-        acc.delete([tf])
+        # Do not delete any pre-existing cloud files.
         return out
     except Exception:
         return ""
@@ -282,7 +284,9 @@ def shelf_tree(acc, root, hot):
     # Reuse a bounded snapshot of cold seasons. Always enumerate top-level names.
     import hashlib, os
 
-    cache_file = "/app/config/.fanyu-tree-" + hashlib.sha256(root.encode()).hexdigest()[:12] + ".json"
+    cache_file = (
+        os.path.join(CFG_DIR, ".fanyu-tree-") + hashlib.sha256(root.encode()).hexdigest()[:12] + ".json"
+    )
     try:
         with open(cache_file) as f:
             cached = json.load(f)
@@ -326,7 +330,7 @@ def shelf_tree(acc, root, hot):
     if result:
         import tempfile
 
-        with tempfile.NamedTemporaryFile(mode="w", dir="/app/config", delete=False) as cache:
+        with tempfile.NamedTemporaryFile(mode="w", dir=CFG_DIR, delete=False) as cache:
             json.dump(result, cache)
         os.replace(cache.name, cache_file)
     return {
@@ -341,6 +345,15 @@ def shelf_tree(acc, root, hot):
 
 def main():
     action = sys.argv[1]
+    if os.getenv("FANYU_QUARK_CONFIG") and action not in {
+        "probe",
+        "urls",
+        "shelf-pick",
+        "subsfor",
+        "movieget",
+        "listtasks",
+    }:
+        raise SystemExit("Unsupported operation")
     if action == "shelf-pick":
         spec = json.load(sys.stdin)
         emit(shelf_pick(get_acc()[0], spec))
@@ -903,8 +916,11 @@ def main():
         sub = next((s for s in subs if sclang(s["file_name"])), (subs[0] if subs else None))
         savefids = [mv["fid"]] + ([sub["fid"]] if sub else [])
         savetoks = [mv.get("share_fid_token")] + ([sub.get("share_fid_token")] if sub else [])
-        acc.mkdir("/__mov")
-        tf = fid_of(acc, "/__mov")
+        import hashlib
+
+        dest = "/__fanyu/movie-" + hashlib.sha256((surl + folder).encode()).hexdigest()[:22]
+        acc.mkdir(dest)
+        tf = fid_of(acc, dest)
         retry(lambda: acc.save_file(savefids, savetoks, tf, pwd_id, stoken))
         time.sleep(3)
         saved = {it["file_name"]: it for it in ls(acc, tf) if not it.get("dir")}

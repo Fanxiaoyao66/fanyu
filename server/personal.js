@@ -1,5 +1,5 @@
 (()=>{
-const remote=location.protocol==='https:'
+const remote=!!window.FANYU_MANAGED||location.protocol==="https:"
 let key=remote?'session':''
 if(remote){
  if(location.hash)history.replaceState(null,'',location.pathname+location.search)
@@ -26,27 +26,128 @@ window.createShelfTools=function({$,esc,icon,byid,items,render,show,present,toas
   if(!remote)headers['X-Shelf-Key']=key
   return fetch('/api/personal',{method:'POST',headers,cache:'no-store',keepalive:action==='activity',body:JSON.stringify({...body,action}),signal:AbortSignal.timeout(14000)})
  }
+ // The QR is only requested by a foreground personal page after the NAS
+ // has confirmed expiry. No credentials or QR images go into web storage.
+ const loginDialog=document.createElement('dialog')
+ loginDialog.id='quarkDialog'
+ loginDialog.setAttribute('aria-labelledby','quarkTitle')
+ loginDialog.setAttribute('aria-describedby','quarkHint')
+ loginDialog.innerHTML='<div class="quarkBody"><div class="quarkWord"><img alt="" src="mark.svg" width="23" height="23">番屿 · 夸克网盘</div><h2 id="quarkTitle">夸克登录已过期</h2><p id="quarkHint">请用手机夸克扫描二维码，用原账号确认登录。</p><img id="quarkCode" hidden alt="夸克网盘登录二维码" draggable="false"><div id="quarkStatus" role="status"></div><div class="quarkActions"><button type="button" id="quarkRetry" class="nasBtn" hidden>刷新二维码</button><button type="button" id="quarkClose">稍后再说</button></div></div>'
+ document.body.appendChild(loginDialog)
+ let shown='',qrTimer,qrSeq=0,qrActive='',qrSaved=false
+ const incident=()=>state?.quark?.incident||''
+ function clearImage(){
+  $('quarkCode').hidden=true
+  $('quarkCode').removeAttribute('src')
+ }
+ function dismissQR(){
+  ++qrSeq;clearTimeout(qrTimer);clearImage()
+  qrActive='';qrSaved=false
+  if(loginDialog.open)loginDialog.close()
+ }
+ function finishQR(){
+  if(!loginDialog.open||qrSaved)return
+  qrSaved=true;shown='';clearImage();clearTimeout(qrTimer);++qrSeq
+  if(state?.quark)state.quark.incident=''
+  $('quarkTitle').textContent='夸克已重新登录'
+  $('quarkHint').textContent='网盘访问已恢复。之前失败的下载可以手动重试。'
+  $('quarkStatus').textContent='';$('quarkRetry').hidden=true
+  $('quarkClose').textContent='完成'
+  qrTimer=setTimeout(()=>{dismissQR();run('status')},2600)
+  updateQuarkEntry()
+ }
+ function updateQuarkEntry(){
+  if($('quarkEntry'))$('quarkEntry').hidden=!incident()
+  $('account').classList.toggle('quarkExpired',!!incident())
+ }
+ function quarkState(){
+  updateQuarkEntry()
+  if(!state||!key){shown='';dismissQR();return}
+  if(!incident()){
+   shown=''
+   if(qrActive)finishQR()
+  }else if(document.visibilityState==='visible'&&incident()!==shown&&!loginDialog.open)openQR()
+ }
+ async function qrPoll(start=false){
+  if(!qrActive||!key||qrSaved||!loginDialog.open)return
+  const id=++qrSeq,session=key
+  clearTimeout(qrTimer)
+  let next=0,restart=false
+  try{
+   const r=await request(start?'quarkOpen':'quarkPoll',{})
+   if(id!==qrSeq||session!==key)return
+   if(r.status===401){dismissQR();run('status');return}
+   if(!r.ok)throw Error()
+   const data=await r.json()
+   if(id!==qrSeq||session!==key)return
+   if(data.phase==='valid')return finishQR()
+   const code=$('quarkCode'),status=$('quarkStatus'),retry=$('quarkRetry')
+   retry.hidden=true
+   if(data.phase==='qr'&&data.image){
+    const src='data:image/png;base64,'+data.image
+    if(code.getAttribute('src')!==src)code.src=src
+    code.hidden=false
+    status.textContent='请勿转发二维码 · '+data.seconds+' 秒后失效'
+    next=1800
+   }else{
+    clearImage()
+    const text={checking:'正在核对网盘登录状态…',starting:'正在获取二维码…',verifying:'正在核对账号和网盘目录…',mismatch:'账号与 NAS 原账号不一致，未切换账号。',timeout:'二维码已失效，请刷新后重新扫码。',changed:'网盘配置已更新，请重新检查登录状态。',expired:'请刷新二维码后扫码。'}
+    status.textContent=text[data.phase]||'暂时无法完成验证，请稍后重试。'
+    if(['checking','starting','verifying'].includes(data.phase)){
+     next=1200;restart=data.phase==='checking'
+    }else retry.hidden=false
+   }
+  }catch{
+   if(id!==qrSeq)return
+   clearImage();$('quarkStatus').textContent='连接暂时中断，正在重试…'
+   next=4500;restart=start
+  }
+  if(next&&id===qrSeq)qrTimer=setTimeout(()=>qrPoll(restart),next)
+ }
+ function openQR(){
+  if(!incident()||!key)return
+  shown=qrActive=incident();qrSaved=false
+  clearImage()
+  $('quarkTitle').textContent='夸克登录已过期'
+  $('quarkHint').textContent='请用手机夸克扫描二维码，用原账号确认登录。'
+  $('quarkStatus').textContent='正在获取二维码…'
+  $('quarkRetry').hidden=true;$('quarkClose').textContent='稍后再说'
+  if(!loginDialog.open)loginDialog.showModal()
+  qrPoll(true)
+ }
+ $('quarkClose').onclick=dismissQR
+ $('quarkRetry').onclick=openQR
+ loginDialog.addEventListener('cancel',e=>{e.preventDefault();dismissQR()})
+ loginDialog.addEventListener('keydown',e=>e.stopPropagation())
+ window.addEventListener('pagehide',()=>{shown='';dismissQR()})
+ function checkDownload(action){
+  if(!incident()||!['episode','download','repair'].includes(action))return true
+  openQR();return false
+ }
+
  async function browse(body){
   if(!key||!state)throw Error('未连接')
   const which=key,r=await request('activity',body)
   if(which!==key)throw Error('连接状态已变更')
   if(r.status===401){
-   activity?.detach();state=null
+   activity?.detach();state=null;quarkState()
    if(remote){key='';location.replace('/login')}
   }
   if(!r.ok)throw Error('个人记录暂时无法同步')
   return r.json()
  }
  async function api(action,body={}){
+  if(!checkDownload(action))return false
   const n=++ticket
   const r=await request(action,body)
   if(remote&&r.status===401){key='';state=null;location.replace('/login');return false}
   const data=await r.json()
   if(n!==ticket)return false
-  if(r.status===401){state=null;activity?.detach();throw Error('连接码无效，请使用个人入口重新连接。')}
+  if(r.status===401){state=null;activity?.detach();quarkState();throw Error('连接码无效，请使用个人入口重新连接。')}
+  if(!r.ok&&state&&data.quark?.incident){state.quark=data.quark;openQR();return false}
   if(!r.ok)throw Error(data.error||'未能连接番屿')
   const first=!state
-  state=data;lastError='';if(first||action==='sync')activity?.link();return true
+  state=data;lastError='';quarkState();if(first||action==='sync')activity?.link();return true
  }
  function showError(e){lastError=e.name==='TimeoutError'||e.name==='TypeError'?'连接 NAS 失败，稍后将重试。':e.message}
  function status(k){
@@ -116,7 +217,7 @@ window.createShelfTools=function({$,esc,icon,byid,items,render,show,present,toas
  }
  async function submitEpisode(b,id,ep,drop=false){
   const ref=id+'-'+ep
-  if(!key||taps.has(ref)||b.disabled)return
+  if(!key||taps.has(ref)||b.disabled||(!drop&&!checkDownload('episode')))return
   const session=key
   const prefs={...settings(id)}
   taps.set(ref,true)
@@ -128,6 +229,7 @@ window.createShelfTools=function({$,esc,icon,byid,items,render,show,present,toas
    if(session!==key)return
    if(remote&&response.status===401){key='';location.replace('/login');return}
    const data=await response.json()
+   if(!response.ok&&state&&data.quark?.incident){state.quark=data.quark;openQR();return}
    if(!response.ok)throw Error(data.error||'提交失败，请重试')
    // Requests can finish out of order. Reconcile once the last reply arrives.
    if(taps.size===1&&!sending){state=data;lastError=''}
@@ -396,12 +498,12 @@ const editing=new Set(),drafts=new Map(),inspected=new Set()
   panel=true;cur=null;active=mode==='connect'?'watched':mode;q=''
   let wrap='<h2 id="dialogName">我的片库</h2>'
   if(!state){
-   wrap+='<p class="explain">打开电脑上的「番屿 · 个人入口」可直接连接。其他设备也可以在这里填写个人连接码。</p><div class="login"><input autocomplete="off" type="password" placeholder="个人连接码" id="accessCode" aria-label="个人连接码"><button class="nasBtn" id="login">连接</button></div><p id="loginWarning"></p>'
+   wrap+='<p class="explain">请输入个人连接码，同步收藏、浏览记录和手动已看。</p><div class="login"><input autocomplete="off" type="password" placeholder="个人连接码" id="accessCode" aria-label="个人连接码"><button class="nasBtn" id="login">连接</button></div><p id="loginWarning"></p>'
   }else{
-   wrap+='<div class="syncLine"><small id="mineState"></small><button id="syncMe" class="textbtn">立即同步</button><button id="unlink" class="textbtn">退出此设备</button></div><div class="chips" id="mineTabs"></div><input type="search" id="mineQ" placeholder="在个人片库中搜索…" aria-label="在个人片库中搜索"><div id="mineList"></div><p class="explain">收藏和最近浏览通过 NAS 跨设备同步。已看与在看取自 Jellyfin。手动标记跨设备同步，不会改写 Jellyfin 进度。未匹配的作品仅显示片名和进度。动漫优先按番屿匹配到的季度显示。</p>'
+   wrap+='<div class="syncLine"><small id="mineState"></small><button id="syncMe" class="textbtn">立即同步</button><button id="unlink" class="textbtn">退出此设备</button></div><button type="button" id="quarkEntry" hidden><strong>夸克登录已过期</strong><span>扫码登录 ›</span></button><div class="chips" id="mineTabs"></div><input type="search" id="mineQ" placeholder="在个人片库中搜索…" aria-label="在个人片库中搜索"><div id="mineList"></div><p class="explain">收藏和最近浏览通过 NAS 跨设备同步。已看与在看取自 Jellyfin。手动标记跨设备同步，不会改写 Jellyfin 进度。未匹配的作品仅显示片名和进度。动漫优先按番屿匹配到的季度显示。</p>'
   }
   $('detail').innerHTML='<div class="mine">'+wrap+'</div>'
-  if(state){$('mineQ').oninput=()=>{q=$('mineQ').value;update()};update()}
+  if(state){updateQuarkEntry();$('quarkEntry').onclick=openQR;$('mineQ').oninput=()=>{q=$('mineQ').value;update()};update()}
   else{$('loginWarning').textContent=lastError;$('accessCode').onkeydown=e=>{if(e.key==='Enter')$('login').click()}}
   present()
  }
@@ -415,7 +517,7 @@ const editing=new Set(),drafts=new Map(),inspected=new Set()
   clearTimeout(poll);if(!key)return
   const job=!!state?.cron?.name||Object.values(state?.preview||{}).some(v=>v.loading)||Object.values(state?.jobs||{}).some(j=>['queued','running'].includes(j.stage))
   const stored=Object.values(state?.jobs||{}).some(j=>['stored','partial'].includes(j.stage)&&state.now-j.time<180)
-  poll=setTimeout(()=>run('status'),job?1000:state?.busy?3000:stored||panel&&active==='jobs'?4500:state?30000:18000)
+  poll=setTimeout(()=>run('status'),state?.quark?.checking?1800:job?1000:state?.busy?3000:stored||panel&&active==='jobs'?4500:state?30000:18000)
  }
  async function run(action,data={}){
   if(!key)return
@@ -484,7 +586,7 @@ const editing=new Set(),drafts=new Map(),inspected=new Set()
     location.replace('/login')
    }).catch(()=>{b.disabled=false;toast('未能退出登录，请重试')})
   }
-  else if(b.id==='unlink'){activity?.detach();key='';ticket++;state=null;lastError='';try{localStorage.removeItem('fanyu.access')}catch{}clearTimeout(poll);$('f-watch').value='';$('dialog').close();render(false)}
+  else if(b.id==='unlink'){activity?.detach();key='';ticket++;state=null;quarkState();lastError='';try{localStorage.removeItem('fanyu.access')}catch{}clearTimeout(poll);$('f-watch').value='';$('dialog').close();render(false)}
  })
  document.addEventListener('input',e=>{
   const t=e.target,field=t.dataset.pref
@@ -499,6 +601,7 @@ const editing=new Set(),drafts=new Map(),inspected=new Set()
  if(!remote)window.addEventListener('storage',e=>{
   if(e.key!=='fanyu.access'||key===(e.newValue||''))return
   ticket++;clearTimeout(poll);key=e.newValue||'';state=null;activity?.detach()
+  quarkState()
   if(key)run('status')
   else{if($('dialog').open)$('dialog').close();render(false)}
  })
@@ -517,6 +620,7 @@ function plan(rows){
  }).map(v=>({v,mode:item(v.id)?'repair':'download',n:item(v.id)?.missing?.length||v.ep}))
 }
 async function batch(rows){
+ if(!checkDownload('download'))return
  const jobs=plan(rows)
  if(jobs.length<2||sending&&sending!=='status')return
  const total=jobs.reduce((a,b)=>a+b.n,0)

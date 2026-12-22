@@ -1,25 +1,18 @@
 services:
   fanyu:
-    image: python:3.12-slim
-    working_dir: /app
-    command: ["python", "-B", "server/fanyu.py"]
+    build: .
     restart: unless-stopped
+    init: true
     read_only: true
     cap_drop: [ALL]
-    security_opt:
-      - no-new-privileges:true
+    security_opt: ["no-new-privileges:true"]
     ports:
-      - "127.0.0.1:8789:8789"
+      - "${FANYU_PORT:-8789}:8789"
     environment:
-      FANYU_BIND: "0.0.0.0"
-      FANYU_NETWORKS: "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-      FANYU_HOSTS: "${FANYU_HOSTS:-localhost,127.0.0.1}"
-      JELLYFIN_URL: "${JELLYFIN_URL:-}"
-      JELLYFIN_USER: "${JELLYFIN_USER:-}"
-      JELLYFIN_PASSWORD: "${JELLYFIN_PASSWORD:-}"
-      JELLYFIN_TV: "${JELLYFIN_TV:-动漫}"
-      JELLYFIN_MOVIES: "${JELLYFIN_MOVIES:-动漫电影,电影}"
+      FANYU_HOSTS: "${FANYU_HOSTS:-}"
     volumes:
-      - ./server:/app/server:ro
-      - ./catalog:/app/catalog:ro
-      - ./runtime:/app/runtime
+      - "${FANYU_DATA_PATH:-./runtime}:/data"
+      - "${FANYU_MEDIA_PATH:-./media}:/media"
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m
+    stop_grace_period: 30s

@@ -1,6 +1,7 @@
 """Run the shelf without any remote accounts. External integrations are opt-in."""
 
-import argparse
+import argparse, sys
+from settings import MANAGED
 from contextlib import ExitStack
 import getpass
 import hashlib
@@ -189,9 +190,18 @@ def serve():
     initialize()
     state = State()
     with ExitStack() as stack:
-        server = stack.enter_context(PrivateServer((ADDR, PORT), Shelf))
+        if MANAGED:
+            from management import ManagedShelf, Manager
+
+            manager = Manager(state)
+            state.manager = manager
+        server = stack.enter_context(PrivateServer((ADDR, PORT), ManagedShelf if MANAGED else Shelf))
+        if MANAGED:
+            server.manager = manager
+            manager.jobs.start()
+            stack.callback(manager.jobs.stop)
         server.state = state
-        if os.getenv("FANYU_REMOTE_HOST"):
+        if not MANAGED and os.getenv("FANYU_REMOTE_HOST"):
             from remote.shelf_remote import endpoint
 
             remote = stack.enter_context(endpoint())
@@ -200,16 +210,17 @@ def serve():
             stack.callback(remote.shutdown)
         for target in [state.feed] + ([state.work, state.work] if DOWNLOADS else []):
             threading.Thread(target=target, daemon=True).start()
-        print(
-            f"番屿 · Fanyu  {ADDR}:{server.server_port}  |  个人片库密钥保存在 {PR / 'access.key'}",
-            flush=True,
-        )
+        access = "使用网页管理密码登录" if MANAGED else f"个人片库密钥保存在 {PR / 'access.key'}"
+        print(f"番屿 · Fanyu  {ADDR}:{server.server_port}  |  {access}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
         finally:
-            state.jf.logout()
+            if not MANAGED or not state.busy:
+                state.jf.logout()
+    if MANAGED and manager.restarting:
+        os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
 if __name__ == "__main__":

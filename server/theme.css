@@ -429,3 +429,28 @@ button.markBtn:hover{border-color:var(--accent)}
  #yearRange{gap:2px}
  #selectors #yearRange select{font-size:12px;padding-left:4px;padding-right:13px;background-size:10px;background-position:right 2px center}
 }
+
+
+/* Quark authorization belongs to the personal library only. */
+#quarkDialog{width:min(388px,calc(100vw - 28px));margin:auto;border-radius:24px;max-height:92dvh;overflow:auto}
+.quarkBody{padding:26px 24px 22px;text-align:center}
+.quarkWord,.quarkActions{display:flex;align-items:center;justify-content:center;gap:9px}
+.quarkWord{color:var(--main);font-size:13px;font-weight:700}
+#quarkTitle{font-size:22px;line-height:1.35;letter-spacing:.01em;margin:15px 0 7px}
+#quarkHint{font-size:14px;color:var(--dim);margin:0 auto;line-height:1.7;text-wrap:balance}
+#quarkCode{display:block;width:min(244px,100%,50dvh);margin:18px auto 0;aspect-ratio:1;background:white;border-radius:14px;image-rendering:pixelated;box-shadow:0 0 0 1px var(--line),var(--shadow)}
+#quarkStatus{color:var(--dim);font-size:13px;margin:15px 0;min-height:1.6em;line-height:1.6;font-variant-numeric:tabular-nums}
+#quarkStatus:empty{min-height:0}
+.quarkActions button{min-height:42px;min-width:110px;padding:9px 17px;border-radius:13px;font-size:14px}
+#quarkClose{background:var(--subtle);color:var(--dim);font-weight:600}
+#quarkClose:hover{color:var(--main);background:var(--tint)}
+#quarkEntry{display:flex;width:100%;padding:13px 15px;border-radius:14px;background:var(--wash);color:var(--warn);font-size:14px;justify-content:space-between;margin:12px 0}
+#quarkEntry strong{font-size:14px}
+#account.quarkExpired:after{content:"";width:7px;height:7px;background:#ef9c31;border-radius:50%}
+@media(max-width:360px){.quarkBody{padding:20px 14px}.quarkActions button{min-width:0}}
+
+
+#settingsLink{text-decoration:none;flex-shrink:0}
+@media(min-width:781px) and (max-width:1040px){body.managed .mastbar nav button{padding-inline:7px}}
+@media(max-width:780px){body.managed #about{display:none}}
+@media(max-width:390px){body.managed .mastbar nav button{padding-inline:clamp(4px,calc(10vw - 28px),10px)}}

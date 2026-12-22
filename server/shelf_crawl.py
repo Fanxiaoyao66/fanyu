@@ -4,6 +4,7 @@ import time, os, re, json, fcntl, hashlib, collections, subprocess, sys, sqlite3
 from pathlib import Path
 from shelf_match import PR, DATA, read, share, CONTAINER
 from shelf_links import ident, ref, canonical
+from settings import EMBEDDED
 
 HOME = PR.parent / "inventory"
 CACHE = PR.parent / "transfer/cache"
@@ -22,12 +23,12 @@ def limits(db, now):
 
 # Keep credentials and all cloud capabilities other than folder IDs inside the container.
 PAGE = r"""
-import sys,json,contextlib,re
+import sys,json,contextlib,re,os
 def page():
  sys.path.insert(0,'/app')
  from quark_auto_save import Quark
  j=json.load(sys.stdin)
- a=Quark(json.load(open('/app/config/quark_config.json'))['cookie'][0],0)
+ a=Quark(json.load(open(os.environ.get('FANYU_QUARK_CONFIG','/app/config/quark_config.json')))['cookie'][0],0)
  code,pwd,root,_=a.extract_url(j['url'])
  if not code or ('#' in j['url'] and not root):return dict(error='review')
  params=dict(pr='ucpro',fr='pc',pwd_id=code)
@@ -65,7 +66,9 @@ print(json.dumps(out))
 def request(url, ticket, fid, page):
     try:
         r = subprocess.run(
-            ["docker", "exec", "-i", CONTAINER, "python3", "-B", "-c", PAGE],
+            [sys.executable, "-B", "-c", PAGE]
+            if EMBEDDED
+            else ["docker", "exec", "-i", CONTAINER, "python3", "-B", "-c", PAGE],
             input=json.dumps(dict(url=url, ticket=ticket, fid=fid, page=page)).encode(),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

@@ -16,5 +16,5 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m compileall -q src server
-      - run: node --check server/app.js && node --check server/personal.js
+      - run: node --check server/app.js && node --check server/personal.js && node --check server/console.js
       - run: python -m unittest discover -s tests -v

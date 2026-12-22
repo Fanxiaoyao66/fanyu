@@ -56,3 +56,4 @@ Thumbs.db
 *.tmp
 _out_*.json
 config.test.json
+/media/

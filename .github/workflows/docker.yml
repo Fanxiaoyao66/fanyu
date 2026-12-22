@@ -1,0 +1,23 @@
+name: Docker
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Validate Compose files and build the managed image
+        run: |
+          docker compose -f compose.nas.yaml config --quiet
+          docker compose config --quiet
+          docker build -t fanyu:smoke .
+      - name: Check setup, persistence and account-free defaults
+        run: |
+          docker run -d --name fanyu-smoke --init --network none --read-only \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /data:rw,size=350m --tmpfs /media:rw,size=10m --tmpfs /tmp:rw,size=90m \
+            fanyu:smoke
+          trap 'docker rm -f fanyu-smoke' EXIT
+          docker exec -e FANYU_TEST_CONTAINER=1 -i fanyu-smoke python - < tests/docker_smoke.py

@@ -1,0 +1,87 @@
+"""Offline checks for a disposable image. See the Docker workflow."""
+
+import json, time, os, subprocess, http.client, secrets
+from pathlib import Path
+
+assert os.getenv("FANYU_TEST_CONTAINER") == "1", "Only run on a fresh, disposable test instance"
+
+
+def req(p, b=None, cookie=None, expected=200):
+    client = http.client.HTTPConnection("127.0.0.1", 8789, timeout=8)
+    hdr = {"Origin": "http://127.0.0.1:8789", "Content-Type": "application/json"}
+    if cookie:
+        hdr["Cookie"] = cookie
+    client.request("GET" if b is None else "POST", p, json.dumps(b) if b is not None else None, hdr)
+    r = client.getresponse()
+    data = r.read()
+    client.close()
+    assert r.status == expected, (p, r.status)
+    if p.startswith("/auth/login"):
+        return r.getheader("Set-Cookie").split(";")[0]
+    return json.loads(data) if data and p.startswith(("/auth", "/api", "/health")) else len(data)
+
+
+for i in range(40):
+    try:
+        req("/healthz")
+        break
+    except OSError:
+        time.sleep(0.25)
+req("/", expected=303)
+req("/catalog.js", expected=401)
+req("/api/settings", {"op": "state"}, expected=401)
+key = secrets.token_urlsafe(24)
+c = req(
+    "/auth/login", dict(op="setup", code=Path("/data/private/setup.code").read_text(), password=key)
+)
+for p in ("/", "/settings", "/console.js", "/theme.css", "/mode.js", "/catalog.js"):
+    assert req(p, cookie=c) > 10
+
+
+def api(name, **kw):
+    return req("/api/settings", dict(op=name, **kw), c)
+
+
+print("catalog", api("state")["titles"])
+api("recommend")
+for i in range(45):
+    d = api("state")
+    if not d["maintenance"]["running"]:
+        break
+    time.sleep(0.25)
+print("picks", d["maintenance"]["picks"])
+assert d["maintenance"]["picks"] == 24
+val = secrets.token_hex(16)
+ack = api("save", values={"tmdb": val, "movieDir": "Films"})
+assert ack["reload"]
+time.sleep(1)
+for i in range(45):
+    try:
+        d = api("state")
+        if d["hasTmdb"]:
+            break
+    except (OSError, http.client.HTTPException):
+        pass
+    time.sleep(0.5)
+assert d["hasTmdb"] and val not in str(d) and d["values"]["movieDir"] == "Films"
+assert req("/api/personal", {"action": "status"}, c)["downloads"] == False
+req("/api/personal", {"action": "download", "id": "400602"}, c, 409)
+req("/api/settings", {"op": "save", "values": {"movieDir": "../etc"}}, c, 409)
+req("/auth/logout", {}, c)
+req("/catalog.js", cookie=c, expected=401)
+print("login, persisted settings, catalog, auth and download guards passed")
+os.environ["FANYU_QUARK_CONFIG"] = "/data/private/quark_config.json"
+for cmd in (
+    ["python", "server/shelf_crawl.py", "--seed"],
+    ["python", "server/quark/qsync_api.py", "listtasks"],
+    [
+        "python",
+        "-c",
+        'import shelf_series, shelf_pipeline, shelf_quark, prepare_model, shelf_crawl;compile(shelf_crawl.PAGE,"page","exec")',
+    ],
+):
+    r = subprocess.run(cmd, capture_output=True)
+    if r.returncode:
+        print(r.stderr.decode()[-400:])
+    assert not r.returncode
+print("integrations imported; seed only")

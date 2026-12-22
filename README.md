@@ -1,63 +1,63 @@
-<p align="center"><img src="server/mark.svg" width="84" alt="番屿"></p>
+<p align="center"><img src="server/mark.svg" width="76" alt="番屿"></p>
 <h1 align="center">番屿 · Fanyu</h1>
-<p align="center">把想看的番、看过的番和还缺的几集放到一个页面里。</p>
-<p align="center"><a href="SETUP.md">部署指南</a> · <a href="README.en.md">English</a> · <a href="CLI.zh-CN.md">原版命令行</a> · <a href="LICENSE">AGPL-3.0</a></p>
+<p align="center">一座自托管的动漫图书馆。挑一部想看的番，看看上次停在哪集，把缺的几集补齐。</p>
+<p align="center"><a href="#docker-部署">Docker 部署</a> · <a href="#功能预览">功能预览</a> · <a href="SETUP.md">配置指南</a> · <a href="README.en.md">English</a> · <a href="CLI.zh-CN.md">原版 CLI</a></p>
 
-番屿是一套可以在电脑或 NAS 上运行的动漫图书馆。它从 `anime-taste` 推荐工具演进而来。可以先用内置片单浏览作品，再按需接入 Jellyfin、中文语义模型和自己的片源。
+[![番屿首页，精选推荐、搜索、类型和番剧海报墙](assets/screenshots/home.jpg)](assets/screenshots/home.jpg)
 
-## 先打开看看
+## Docker 部署
 
-使用 Python 3.11 或 3.12，在终端运行以下命令。基础网页只用 Python 标准库。
+在 NAS 的容器管理器中新建 Compose 项目，导入 [compose.nas.yaml](https://raw.githubusercontent.com/Fanxiaoyao66/fanyu/main/compose.nas.yaml)，确认数据和媒体目录后启动。需要支持从 Git 构建镜像。已有 Docker Compose 的用户也可以直接运行以下命令。
 
 ```bash
 git clone https://github.com/Fanxiaoyao66/fanyu.git
 cd fanyu
-python server/fanyu.py
+docker compose up -d --build
+docker compose logs fanyu
 ```
 
-打开 [http://127.0.0.1:8789](http://127.0.0.1:8789)。也可以在项目根目录运行 `docker compose up -d`。首次启动会生成 `runtime/private/access.key`，在「我的片库」输入其中的连接码即可同步收藏、最近浏览和手动已看。未连接时，收藏和浏览保存在当前浏览器。
+1. 打开 `http://NAS的局域网IP:8789`，本机可用 [localhost:8789](http://localhost:8789)。
+2. 从容器日志复制一次性设置码，创建至少 12 个字符的管理密码。一个实例供一个家庭共享，登录后收藏、浏览记录与手动已看可跨设备同步。
+3. 点右上角齿轮，在网页里配置 **Jellyfin、夸克和 TMDB**。可以先跳过账号配置，直接浏览内置的 **2,399** 个作品和分季条目。
 
-## 可以做什么
+首次部署会联网构建镜像。默认用 `./runtime` 持久化配置和索引，`./media` 存放媒体。启用下载前请先[核对 Jellyfin 的目录映射](SETUP.md#下载与存储)。默认关闭网盘巡检和媒体下载。远程访问请使用 HTTPS。
 
-| 你想做的事 | 番屿的做法 |
+## 功能预览
+
+以下是实际网页截图。首页和详情用更新过资料的片库展示，入库和观看进度为演示数据。点击图片可查看原图。
+
+### 一眼看出还差哪几集
+
+《葬送的芙莉莲》第一季共 28 集，已入库 26 集。第 6 集看到 42%，第 7、12 集缺失。点击单集可以排队，也可以预览片源、选择字幕组，再一次补齐缺集。切换上方的季度卡片就能查看下一季。
+
+<p align="center"><a href="assets/screenshots/detail.jpg"><img src="assets/screenshots/detail.jpg" width="720" alt="葬送的芙莉莲详情，系列分季、Jellyfin 分集进度和补集入口"></a></p>
+
+### 按年份、题材和口味找番
+
+可以只选一个内容标记，也可以叠加年份区间、作品形式、评分、观看状态和多个 AI 标签。比如先选 2015 至 2025 年，再从「成长与选择」里挑「逆境成长」。
+
+[![展开年份区间、成长与选择标签的筛选页](assets/screenshots/filters.jpg)](assets/screenshots/filters.jpg)
+
+### 看懂评分和标签
+
+以《孤独摇滚！》为例，四站评分列出人数、日期和统计范围，全剧分单独标注。点开 AI 标签，可以追溯「乐队演奏」「作画好评」分别有几条剧情或短评支持。
+
+| 四站评分与作品资料 | 本地 BGE 标签与依据 |
 | --- | --- |
-| 找一部适合今晚看的番 | 搜索中文名、原名或标签，可组合年份区间、内容标记、观看状态、评分和多个 AI 标签 |
-| 看评分靠不靠谱 | 对照 AniList、MyAnimeList、Bangumi、TMDB 的评分、人数、日期和统计范围，区分全剧分与分季分 |
-| 了解标签的依据 | 查看剧情、角色、短评和平台标签的证据数量。完整更新在自己的机器上运行中文 BGE |
-| 找到同系列的其他季度 | 按作品和季度展示关联条目，区分已收录、缺集、片源暂缺与待核对 |
-| 接着上次看 | 接入 Jellyfin 后按集显示入库和观看进度，手动已看保存在番屿 |
-| 补齐缺集 | 启用夸克后可预览片源、选择字幕组、按集排队、补齐缺集，并查看传输速度和进度 |
-| 根据口味找新番 | 命令行结合观看记录、明确反馈和作品相似度推荐，支持相似作品和未看库存查询 |
+| [![孤独摇滚的 AniList、MyAnimeList、Bangumi 和 TMDB 评分](assets/screenshots/ratings.jpg)](assets/screenshots/ratings.jpg) | [![孤独摇滚的 AI 标签和证据数量](assets/screenshots/aitags.jpg)](assets/screenshots/aitags.jpg) |
 
-### 内置索引
+### 在网页里接入自己的服务
 
-随仓库附带的[精简索引](catalog/facts.json)对应[原公开片单](catalog/catalog_enriched.json)，包含 **2,399 个作品及分季条目、167 种标签**。其中 2,386 个条目有四站编号，2,375 个有四站评分和人数。它是一次快照，不代表片源仍然可用。
+Jellyfin 同步媒体库和观看进度。夸克支持扫码绑定、续登和 Cookie 配置。TMDB 提供作品资料和中文集标题，查不到标题时保留季集编号。设置页可以分别开启资料更新、只读巡检和个性化推荐。
 
-初始封面由浏览器按需从 TMDB 或 AniList 加载。简介、角色资料、评论原文、模型权重和个人观看记录不随仓库发布。[完整更新](SETUP.md#完整元数据与中文标签)会建立本地元数据和图片缓存。默认关闭网盘巡检、转存和下载。请仅接入有权使用的资源。
-
-### 试试推荐
-
-```bash
-python server/anime_reco.py preview 6
-python server/anime_reco.py similar 葬送的芙莉莲 3
-python server/anime_reco.py info bgm:400602
-```
-
-没有观看记录时，预览按作品质量、标签和多样性挑选。网页的「推荐排序」以编辑精选、评分、可信度和年份为主。个性化推荐使用上面的命令行入口。
-
-## 目录
-
-| 位置 | 内容 |
+| 服务连接 | 后台任务 |
 | --- | --- |
-| [server](server) | Web 前端、HTTP 服务、个人片库、Jellyfin、推荐和分集队列 |
-| [server/metadata](server/metadata) | 作品匹配、评分汇总、BGE 与标签规则 |
-| [server/quark](server/quark) | 可选的 quark-auto-save 接口 |
-| [server/remote](server/remote) | 可选的双向 TLS 网关和登录页 |
-| [src](src) · [skills](skills) | 保留的 anime-taste 命令行和 Agent 技能 |
-| [tests](tests) | 运行 `python -m unittest discover -s tests -v` 进行离线测试 |
+| [![Jellyfin 连接测试、夸克扫码和 TMDB 设置](assets/screenshots/connections.jpg)](assets/screenshots/connections.jpg) | [![作品资料、AI 标签、系列巡检及个性化推荐](assets/screenshots/tasks.jpg)](assets/screenshots/tasks.jpg) |
 
-原版用户可继续使用 [中文 CLI 手册](CLI.zh-CN.md) 或 [English CLI guide](CLI.md)。原有配置文件保持独立。请勿把 `runtime/`、账号信息、Cookie、证书或个人片单提交到仓库。
+## 数据与兼容性
 
-## 数据与许可
+- [内置快照](catalog/facts.json)覆盖 167 种标签。封面按需加载，片源可用性随时间变化。开启[完整更新](SETUP.md#完整元数据与中文标签)后，在本机获取并处理简介、角色资料、公开短评和图片。
+- 番屿从 `anime-taste` 演进而来。可继续使用 [Python 基础版](NATIVE.md)、[原版中文 CLI](CLI.zh-CN.md) 和 [English CLI](CLI.md)。已有安装请先阅读[升级说明](SETUP.md#升级与备份)。
+- 仅接入有权使用的资源。请勿公开配置目录、账号、Cookie、证书或个人片单。源码使用 [GNU AGPL v3](LICENSE)，第三方资料与图片权利归各自权利人所有。[数据来源](SETUP.md#数据来源)
 
-源码沿用 [GNU AGPL v3](LICENSE)。作品及图片权益归原权利人所有。数据来源及运行要求见[部署指南](SETUP.md)。This product uses the TMDB API but is not endorsed or certified by TMDB.
+This product uses the TMDB API but is not endorsed or certified by TMDB.

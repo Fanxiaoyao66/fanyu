@@ -10,6 +10,7 @@ from shelf_wait import Reject
 WEB = {
     "/": ("shelf.html", "text/html; charset=utf-8"),
     "/index.html": ("shelf.html", "text/html; charset=utf-8"),
+    "/mode.js": ("mode.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/personal.js": ("personal.js", "text/javascript; charset=utf-8"),
     "/theme.css": ("theme.css", "text/css; charset=utf-8"),

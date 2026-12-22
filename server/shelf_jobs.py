@@ -1,14 +1,15 @@
 from shelf_match import *
+from settings import quark_cmd, EMBEDDED
 import sys, subprocess, os
 from download_guard import canonical_name, ensure_allowed, owned_seasons, requested_season
 
 
 def tasks():
-    if not DOWNLOADS:
+    if not DOWNLOADS or EMBEDDED:
         return []
     rows = json.loads(
         subprocess.check_output(
-            ["docker", "exec", CONTAINER, "python3", "/app/config/qsync_api.py", "listtasks"],
+            quark_cmd("listtasks"),
             stderr=subprocess.DEVNULL,
             timeout=25,
         )

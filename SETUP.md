@@ -1,95 +1,86 @@
-# 部署番屿
+# 用 Docker 部署番屿
 
-[项目主页](README.md) · [原版 CLI](CLI.zh-CN.md)
+[首页与截图](README.md) · [Python 基础版](NATIVE.md) · [原版命令行](CLI.zh-CN.md)
 
-## 基础服务
+## 首次启动
 
-在项目根目录使用 Python 3.11 或 3.12。Windows 可用 `py -3.12`，Linux 可用 `python3`。首次启动只需要标准库。
+使用 Linux 容器和 Docker Compose v2。一个容器同时运行网页、账号管理、推荐和后台任务。无需提供 Docker 控制套接字，也无需单独部署夸克客户端容器。Jellyfin 由你自行提供。
 
-```bash
-python3 server/fanyu.py --init
-python3 server/fanyu.py
-```
+**在 NAS 面板操作**　新建一个有持久工作目录的 Compose 项目，粘贴 [compose.nas.yaml 原文](https://raw.githubusercontent.com/Fanxiaoyao66/fanyu/main/compose.nas.yaml)。在项目环境变量或卷映射里设置实际路径，点击构建和启动。这个模板从 GitHub 的 `main` 分支构建，需支持 Git 构建上下文。面板只支持拉取镜像时，请使用下方命令行方式。
 
-访问 [本机页面](http://127.0.0.1:8789)。单个实例共享一个个人片库。打开「我的片库」，输入 `runtime/private/access.key` 的内容。连接码仅在第一次初始化时生成，重启后沿用原值。请单独备份整个 `runtime/`，尤其是 `private/`。旧版 CLI 的配置和观看历史不会自动导入。
+**在终端操作**　下载代码后用仓库内的 [compose.yaml](compose.yaml) 从本地构建。首次构建需要访问 Docker Hub、Debian 软件源、PyPI 和 GitHub。
 
 ```bash
-# Docker Compose 也可以单独运行基础服务。在两种启动方式中选择一种。
-docker compose up -d
-docker compose exec fanyu cat /app/runtime/private/access.key
+git clone https://github.com/Fanxiaoyao66/fanyu.git
+cd fanyu
+# 如需修改目录、端口或域名，在此目录新建 .env
+docker compose up -d --build
+docker compose logs fanyu
 ```
 
-Compose 默认只映射本机端口。它将 `server/`、`catalog/` 只读挂载，`runtime/` 可写。使用 Python 命令时请将变量注入进程环境。Compose 会从仓库根目录的 `.env` 读取 [compose.yaml](compose.yaml) 已列出的变量。请避免把密钥放进命令历史、截图或公开仓库。
-
-| 环境变量 | 默认值 | 用途 |
+| 可选项目变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `FANYU_HOME` | 仓库下的 `runtime` | 各命令共用同一绝对路径，服务账号需要读写权限 |
-| `FANYU_BIND` / `FANYU_PORT` | `127.0.0.1` / `8789` | HTTP 监听地址和端口 |
-| `FANYU_HOSTS` | 自动允许 localhost、回环及具体绑定地址 | 额外的 Host 名称或 IP，以逗号分隔，不带协议和端口 |
-| `FANYU_NETWORKS` | `127.0.0.0/8` | 允许的来源 IPv4 网段，用逗号分隔 |
-| `FANYU_CATALOG` | `catalog/catalog_enriched.json` | 仅在首次初始化时读入，支持 `name`、`link` 或 `quark` 和原版元数据字段 |
+| `FANYU_DATA_PATH` | `./runtime` | 映射到 `/data`，存放登录信息、收藏、索引、模型、封面和队列 |
+| `FANYU_MEDIA_PATH` | `./media` | 映射到 `/media`，填写有写入权限的媒体父目录 |
+| `FANYU_PORT` | `8789` | 浏览器访问的宿主机端口，容器内固定为 `8789` |
+| `FANYU_HOSTS` | 空 | 使用域名时填浏览器访问的主机名，多个用英文逗号分隔，不加协议、端口和路径 |
 
-例如，使用 Python 在可信内网开放时，将 `FANYU_BIND` 设为 NAS 的具体内网地址，将 `FANYU_NETWORKS` 设为回环和实际家庭网段。在 Compose 中还需将端口映射改为对应内网地址，并在 `FANYU_HOSTS` 里加入浏览器访问的主机名或 IP。基础 HTTP 端口允许访问作品页，个人接口另需连接码。请勿将该端口直接转发到公网。
+在可信局域网访问 `http://NAS的局域网IP:8789`。从容器日志找到「番屿首次设置码」，使用它创建 12 至 128 个字符的管理密码。未完成设置时也可从数据目录的 `private/setup.code` 读取。密码创建后设置码失效。之后每台设备用同一密码登录，会话有效期 7 天。一个实例共享一套账号、观看记录和管理权限。
 
-首次初始化会复制原有的公开片单到 `runtime/data/anime_catalog_enriched.json`。精简模式只收录能在 `catalog/facts.json` 中按片名匹配的条目，封面由浏览器向 TMDB 或 AniList 请求。纯自定义片单如果没有匹配项，初始化会在生成网页前停止，此时本地片单已经写入，可以按下文运行完整更新，再启动服务。
+**远程访问**　不要将 HTTP 端口裸露到公网。反向代理请启用 HTTPS，把域名写入 `FANYU_HOSTS`，在域名根路径转发至容器并保留浏览器的 `Host`（含非标准端口）和 `Origin`。仅允许本机反代时可将端口映射改成 `"127.0.0.1:8789:8789"`。
 
-## Jellyfin 和推荐
+## 服务连接
 
-按实际部署设置 `JELLYFIN_URL`、`JELLYFIN_USER`、`JELLYFIN_PASSWORD`。URL 要能从番屿进程访问。推荐单独使用只读媒体账号。
+打开右上角的齿轮进入[系统设置](assets/screenshots/connections.jpg)。各服务可以分开配置。先测试，再保存。保存后服务短暂重载，浏览器自动重连。正在下载或运行资料更新时，等待任务完成再保存。
 
-- `JELLYFIN_TV` 默认为 `动漫`。`JELLYFIN_MOVIES` 默认为 `动漫电影,电影`，不存在的电影库会跳过。
-- `JELLYFIN_TV_PATH` 是 Jellyfin 看到的动画目录，默认 `/media/动漫`，用于下载完成后的入库通知。
-- `FANYU_PLAYBACK_DB` 可指向本地 Playback Reporting 数据库，只读访问。没有该插件时仍可使用已看记录。
-- 新版 CLI 将反馈写入 `runtime/data/anime_reco_state.json`。可选画像 `runtime/data/anime_taste_profile.json` 支持 `explicit_preferences.visual_anchors` 片名列表。
-- 未配置通知渠道时，推荐内容输出到控制台。自有推送脚本可使用 `FANYU_WEIXIN_SEND` 或 `FANYU_OPENCLAW_SEND`、`FANYU_QQ_ACCOUNT`、`FANYU_QQ_TARGET`。提供脚本前请核对 [deliver](server/anime_reco.py) 的参数。
+- **Jellyfin**　填入番屿容器可以访问的地址、用户名、密码和媒体库名称。共享同一 Docker 网络时可使用 `http://jellyfin:8096`，否则请填写 NAS 内网地址。容器内的 `127.0.0.1` 指向番屿自己。点「测试连接」查看媒体库，核对剧集库名称。多个电影库用英文逗号分隔。保存后自动同步，也可点「立即同步」。手动标记已看保存在番屿。
+- **夸克网盘**　点「扫码登录」，在手机上确认。也可以展开「使用 Cookie 配置」，粘贴本人的单行 Cookie，保存后检查登录状态。扫码绑定会直接写入本机，续登请使用同一账号。更换账号前先解除原绑定。绑定本身不会启动巡检或下载。
+- **TMDB**　填写 [API Key（v3）](https://www.themoviedb.org/settings/api)，测试通过后保存。用于元数据更新和中文集标题。没有可用中文标题时保留季集编号。
 
-```bash
-python3 server/anime_reco.py preview 6
-python3 server/anime_reco.py similar 葬送的芙莉莲 3
-python3 server/anime_reco.py library 6
-python3 server/anime_reco.py like 葬送的芙莉莲
-```
+已保存的密码、Cookie 和 API Key 不会回填到浏览器。字段留空时保留原值。更换 Jellyfin 服务器或账号需要重新输入密码。
+
+## 下载与存储
+
+假设 NAS 上的剧集目录为 `/srv/video/tv`，电影目录为 `/srv/video/movies`，Jellyfin 将 `/srv/video` 挂载为 `/library`。按下表配置即可让两个容器看到同一批文件。
+
+| 在哪里设置 | 填写什么 |
+| --- | --- |
+| Compose 项目变量 `FANYU_MEDIA_PATH` | `/srv/video` |
+| 番屿「剧集子目录」和「电影子目录」 | `tv` 和 `movies`，分别写入 `/media/tv` 与 `/media/movies` |
+| 番屿「Jellyfin 内的剧集路径」 | `/library/tv`，用于通知 Jellyfin 刷新入库 |
+
+两个子目录必须不同，使用一级目录名。可以用中文名，不能使用软链接。若两端均映射到 `/media`，默认 `/media/tv` 即可。请确认 Jellyfin 有读取权限，番屿有写入权限。入库通知还取决于 Jellyfin 账号的权限和媒体库路径。
+
+配置 Jellyfin 和夸克后，在「下载与存储」开启「允许按需下载」并保存。进入作品详情，先预览片源和字幕组，再点单集或「一键补齐」。下载任务展示进度、速度和入库状态，最多同时传输两集。遇到缺源可添加备用片源。已提交的等源或追更任务可能在以后自动补齐，可在任务页面暂停。自解压包交给 7z 处理，不运行包内程序。只处理你有权保存的内容。
 
 ## 完整元数据与中文标签
 
-以下扩展使用 Linux。完整流程会请求外部数据源并在本地存放数据库、语义向量、短评缓存和封面，请预留磁盘空间。默认 Compose 镜像仅用于基础服务。建议在同一台主机用独立 Python 环境运行扩展，并指向相同的 `FANYU_HOME`。系统需有 `curl`。
+首次启动加载 [精简索引](catalog/facts.json)，无需外部账号。封面由浏览器按需从 TMDB 或 AniList 加载。需要更多资料时，在[后台任务](assets/screenshots/tasks.jpg)选择以下操作。
 
-```bash
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements.txt
-python server/fanyu.py --init
-```
+- **作品资料与 AI 标签**　点「立即更新」或开启每日自动刷新。首次获取平台快照和 [BGE 中文模型](https://huggingface.co/Xenova/bge-small-zh-v1.5/blob/main/onnx/model_quantized.onnx)，模型依次尝试 ModelScope、Hugging Face 和 HF Mirror，只有通过固定 SHA-256 校验的文件才会用于本机处理简介、角色和短评，再建立图片缓存。请预留数 GB 磁盘空间和数小时运行时间。未提供 TMDB 密钥时会跳过需要密钥的请求。服务端可用性和条目匹配情况会影响资料覆盖率。
+- **网盘巡检与系列发现**　开启低频巡检后只读分享目录，首轮每次间隔至少 5 秒。遇到验证或限流会暂停。完成元数据更新后可点「识别系列」，也可让巡检定期识别其他季度。只想补全片源时保持「允许按需下载」关闭。
+- **为你推荐**　点击「生成推荐」或开启每 6 小时自动生成，刷新首页查看「推荐」。有 Jellyfin 观看数据时优先结合观看记录，暂无记录时也可生成片单。
 
-1. 将自行取得的 **BGE-small-zh-v1.5** 量化 ONNX 模型和配套分词器放入 `runtime/data/anime-meta/bge/`，文件名分别为 `model_quantized.onnx`、`tokenizer.json`。模型需支持 `input_ids`、`attention_mask`、`token_type_ids` 三项输入并返回 `last_hidden_state`。模型未随仓库分发。
-2. 在运行环境配置自己的 `TMDB_API_KEY`，用于刷新 TMDB 详情和集标题。缺少该变量会跳过 TMDB 元数据请求。仅获取集标题时也可使用 `TMDB_BEARER_TOKEN`。
-3. 依次执行刷新和构建。首次获取平台快照需要较长时间。`--weekly` 强制检查周度数据，后续常规运行可省略。`--cached` 使用已有快照和缓存，首次初始化不适用。
+## 升级与备份
 
-```bash
-python server/metadata/refresh.py --weekly && python server/shelf_build.py
-```
+请先等现有任务结束，停止容器并备份整个数据目录，媒体目录另行备份。管理密码只保存带盐摘要。用于连接第三方服务的密码、Cookie 和密钥以明文存放在 `/data/private` 下，请限制目录和备份的访问权限。不要将数据目录共享为静态网站。
 
-可以用系统的任务计划每天执行 `python server/metadata/refresh.py && python server/shelf_build.py`，设置工作目录为仓库根目录，使用虚拟环境的 Python 和相同的环境变量。刷新记录位于 `runtime/data/anime-meta/last-run.json`。运行时保留 Python 的断言检查。元数据匹配结果有疑问时，可在同目录的 `fixes.json` 中用原始片名映射到 Bangumi 数字 ID，`null` 表示待核对。
+- 本地仓库部署可在项目目录执行 `git pull --ff-only` 和 `docker compose up -d --build`。NAS 面板使用远程模板时，在原项目重新构建、启动，保留相同的持久化目录。
+- 从旧版 Compose 迁移时，确认原 `runtime` 目录映射到新版 `/data`，避免两个服务同时写入。旧版默认只绑定本机，新模板默认开放宿主机端口，请先检查网络范围。首次进入新版需创建管理密码，原有环境变量中的账号请在网页重新配置。旧的基础版连接码不用于网页登录。
+- 需要保留基础版启动方式、外部 quark-auto-save 容器或独立双向 TLS 网关时，请参阅 [Python 基础版](NATIVE.md)。原版 CLI 数据保持独立。
 
-## 可选的网盘巡检与下载
+## 常见问题
 
-仅用于有权访问和保存的内容。基础服务不会自动巡检、转存或下载。以下命令适用于在 Linux 主机上运行的番屿，依赖已经配置好的 quark-auto-save 实例。
-
-1. 将 [qsync_api.py](server/quark/qsync_api.py) 放入该容器挂载的配置目录，使容器内路径为 `/app/config/qsync_api.py`。已有同名脚本时先备份核对。夸克账号由容器管理。不要公开容器配置或命令响应。
-2. `FANYU_QUARK_CONTAINER` 默认是 `quark-auto-save`。运行相关命令的账号需要调用 `docker exec`，请限制该账号的使用范围。基础 Compose 没有挂载 Docker 套接字。
-3. 运行 `python server/shelf_crawl.py --seed` 只建本地队列。显式设置 `FANYU_SCAN=1` 后执行 `python server/shelf_crawl.py` 启动目录巡检。初扫间隔至少 5 秒，遇限流或验证会暂停。创建 `runtime/inventory/pause` 可临时暂停，移除该标记后恢复。巡检只读目录，不创建影视下载任务。
-4. 完成完整元数据更新后，运行 `python server/shelf_series.py --publish`，识别其他分季并更新网页。可让系统任务计划定期执行。仅核对结果时使用 `--test`。
-5. 如需网页下载，先接好 Jellyfin，安装 `aria2c`、`ffprobe`、`7z` 和 liblzma。用 `FANYU_TV_DIR`、`FANYU_MOVIE_DIR` 指定两个不同且已存在的可写目录。`FANYU_QUARK_CATEGORY` 默认匹配网盘任务路径中的 `/动漫/`。最后设置 `FANYU_DOWNLOADS=1` 并重启服务。
-6. 从详情页先预览片源，再决定单集或补齐。确认后会转存到网盘并写入媒体目录。已启用的追更或等源自动补齐可继续运行。自解压包仅通过 7z 提取，程序不会执行包内文件。中文集标题不可用时保留季集编号。
-
-## 可选的外网入口
-
-这是为已有 TLS 网关准备的独立入口。需要网关能出示客户端证书、保留浏览器的 Host 和 Origin，并将 HTTPS 请求通过双向 TLS 转给番屿。普通反向代理直接指向基础端口不会启用这个登录页。
-
-- 设置 `CREDENTIALS_DIRECTORY` 为仅服务账号可读写的目录。准备该目录中的服务端证书 `server.crt`、私钥 `server.key`、用于验证网关客户端证书的 `gateway.crt`。
-- 运行 `python3 server/fanyu.py --set-password` 交互设置登录密码。登录名为 `fanyu`。密码摘要存放在该目录的 `login` 文件。
-- 设置 `FANYU_REMOTE_HOST` 为浏览器地址的主机部分，非标准端口也要写入，例如 `anime.example.org:9443`。启动基础服务后，同一进程额外监听 `127.0.0.1:8790`，可用 `FANYU_REMOTE_PORT` 修改。仅将该入口交给配置好的网关。未设置外网主机时不会启动此入口。
+| 现象 | 检查方法 |
+| --- | --- |
+| NAS 面板提示不支持 `build` 或无法读取远程 Git | 下载源码，在项目目录使用本地 Compose 命令。检查 NAS 到各构建源的连接 |
+| 访问域名返回 403 | 核对 `FANYU_HOSTS`、代理的 Host 和 Origin，修改项目环境后重建容器 |
+| 可以看作品但没有下载按钮 | 检查 Jellyfin、夸克登录、媒体卷写权限和「允许按需下载」。身份或季号有歧义的条目会限制下载 |
+| 后台更新失败 | 查看页面所示失败阶段，检查网络和目录剩余空间。模型无法下载时可按 [文件名和校验值](server/prepare_model.py) 将两个文件放入 `runtime/data/anime-meta/bge/` 后重试 |
+| 只看到 2,399 个条目 | 这是内置快照。更新资料和巡检系列后数量可能变化，截图中的片库只供演示 |
 
 ## 数据来源
 
 数据处理代码使用 [Bangumi Archive](https://github.com/bangumi/Archive)、[AniList 周快照](https://github.com/eiryui/AniList-DB-Dump)、[MAL 数据](https://github.com/personalaccount5-oss/mal-anime-data)、[bangumi-data](https://github.com/bangumi-data/bangumi-data)、[bangumi-mal](https://github.com/LinkPass888/bangumi-mal)、[anime-lists](https://github.com/Fribb/anime-lists) 和 [TMDB](https://www.themoviedb.org/)。各平台的可用性、更新周期和覆盖范围可能不同。第三方作品资料、模型和图片各自适用原提供方的使用条款。
+
+Docker 镜像使用 [quark_auto_save 客户端源码](https://github.com/Cp0204/quark_auto_save/blob/62798d127263f6aeb12e4aadc8a394f7e190f6ca/quark_auto_save.py)，构建时固定版本并验证 SHA-256。镜像中保留该客户端的 Python 源码。
