@@ -3,6 +3,10 @@
 <p align="center">一座自托管的动漫图书馆。挑一部想看的番，看看上次停在哪集，把缺的几集补齐。</p>
 <p align="center"><a href="#docker-部署">Docker 部署</a> · <a href="#功能预览">功能预览</a> · <a href="SETUP.md">配置指南</a> · <a href="README.en.md">English</a> · <a href="CLI.zh-CN.md">原版 CLI</a></p>
 
+番屿内置 **2,399 部动漫**（不同季度单独计数），收录 **2,404 个夸克网盘分享链接**。连接 Jellyfin 和夸克并[开启按需下载](SETUP.md#下载与存储)后，就能从作品详情页**直接下载到 NAS**，也可以单选某一集或一键补齐缺集。
+
+片单和分享链接来自社区整理的[金山文档动漫收藏表](https://www.kdocs.cn/l/cnOBXUamMBJJ)，感谢原作者持续整理。实际可下载的集数以分享页为准。
+
 [![番屿首页，精选推荐、搜索、类型和番剧海报墙](assets/screenshots/home.jpg)](assets/screenshots/home.jpg)
 
 ## Docker 部署
@@ -18,7 +22,7 @@ docker compose logs fanyu
 
 1. 打开 `http://NAS的局域网IP:8789`，本机可用 [localhost:8789](http://localhost:8789)。
 2. 从容器日志复制一次性设置码，创建至少 12 个字符的管理密码。一个实例供一个家庭共享，登录后收藏、浏览记录与手动已看可跨设备同步。
-3. 点右上角齿轮，在网页里配置 **Jellyfin、夸克和 TMDB**。可以先跳过账号配置，直接浏览内置的 **2,399** 个作品和分季条目。
+3. 点右上角齿轮，在网页里配置 **Jellyfin、夸克和 TMDB**。也可以先跳过账号配置，直接浏览片库。
 
 首次部署会联网构建镜像。默认用 `./runtime` 持久化配置和索引，`./media` 存放媒体。启用下载前请先[核对 Jellyfin 的目录映射](SETUP.md#下载与存储)。默认关闭网盘巡检和媒体下载。远程访问请使用 HTTPS。
 

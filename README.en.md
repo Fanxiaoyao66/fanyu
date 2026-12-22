@@ -4,6 +4,10 @@
 
 Fanyu is a self-hosted anime library with a Chinese interface. Search by year range and semantic tags, compare ratings from four sites, and see which episodes you have watched or still need.
 
+Fanyu includes **2,399 anime titles** (counting seasons separately) and **2,404 Quark Drive share links**. Connect Jellyfin and Quark Drive and [enable on-demand downloads](SETUP.md#下载与存储) to **download directly to your NAS** from a title's detail page. Choose a single episode or fill in missing episodes in one click.
+
+The title list and share links come from this [community collection on WPS Docs](https://www.kdocs.cn/l/cnOBXUamMBJJ). Episode availability depends on the original shares.
+
 [![Fanyu home and library](assets/screenshots/home.jpg)](assets/screenshots/home.jpg)
 
 ## Run with Docker Compose
@@ -25,7 +29,7 @@ Keep `/data` private. Integration credentials are stored locally in plaintext. U
 
 ## Screenshots
 
-The demo uses an expanded catalog and simulated viewing and library progress. The bundled snapshot contains 2,399 works and seasons.
+The demo uses an expanded catalog and simulated viewing and library progress.
 
 | Season and episode status | Connections |
 | --- | --- |
