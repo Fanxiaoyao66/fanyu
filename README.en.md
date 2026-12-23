@@ -27,6 +27,14 @@ You can also import [compose.nas.yaml](https://raw.githubusercontent.com/Fanxiao
 
 Keep `/data` private. Integration credentials are stored locally in plaintext. Use an HTTPS reverse proxy for remote access, preserve the browser's Host and Origin and set `FANYU_HOSTS` to your domain name. Avoid forwarding the HTTP port to the internet.
 
+## Library and playback
+
+After connecting Jellyfin, open **我的片库** to browse movies and series in a full-page grid or list. Search and sort your library, then click a cover to resume playback. The home carousel selects up to ten titles each day using favorites, recent visits, viewing activity and tags.
+
+The player has its own URL, a collapsible episode list, audio and subtitle selection, playback speed, a data saver and a link to Jellyfin. Switching episodes keeps a single browser history entry. Back restores the previous list and scroll position.
+
+Fanyu relays media through the same authenticated server and reports playback progress to the configured Jellyfin account. The household shares that account. Manual library marks remain in Fanyu. Some formats and image subtitles require Jellyfin transcoding. Playback does not require Quark or download permissions.
+
 ## Screenshots
 
 The demo uses an expanded catalog and simulated viewing and library progress.

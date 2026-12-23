@@ -189,13 +189,14 @@ class Remote(Shelf):
             with LOCK:
                 SESSION.pop(self.token(), None)
             return self.respond(204, token="")
-        if self.path != "/api/personal":
+        if self.path not in ("/api/personal", "/api/player"):
             return self.respond(404)
         if not self.authorized():
             return self.respond(
                 401, '{"error":"登录已过期"}'.encode(), "application/json; charset=utf-8"
             )
         self.internal()
+        self.media_secure = True
         return super().do_POST()
 
 

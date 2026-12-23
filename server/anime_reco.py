@@ -59,10 +59,10 @@ import sys as _sys
 _DEVMODE = _sys.argv[1] if len(_sys.argv) > 1 else "cron"
 
 
-def jf_req(path, token=None, body=None, method="GET", _tries=6):
+def jf_req(path, token=None, body=None, method="GET", _tries=6, *, device=None):
     h = {
         "X-Emby-Authorization": 'MediaBrowser Client="reco", Device="cron", DeviceId="reco-%s", Version="1.0"'
-        % _DEVMODE,
+        % (device or _DEVMODE),
         "Content-Type": "application/json",
     }
     if token:
@@ -82,10 +82,15 @@ def jf_req(path, token=None, body=None, method="GET", _tries=6):
     raise last
 
 
-def jf_auth():
+def jf_auth(*, device=None):
     if not (JF and JF_USER and JF_PW):
         raise RuntimeError("Jellyfin 未配置")
-    a = jf_req("/Users/AuthenticateByName", body={"Username": JF_USER, "Pw": JF_PW}, method="POST")
+    a = jf_req(
+        "/Users/AuthenticateByName",
+        body={"Username": JF_USER, "Pw": JF_PW},
+        method="POST",
+        device=device,
+    )
     return a["AccessToken"], a["User"]["Id"]
 
 

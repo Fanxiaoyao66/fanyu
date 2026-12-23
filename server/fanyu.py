@@ -201,6 +201,13 @@ def serve():
             manager.jobs.start()
             stack.callback(manager.jobs.stop)
         server.state = state
+        from settings import JELLYFIN
+
+        if JELLYFIN:
+            import shelf_player
+
+            threading.Thread(target=shelf_player.expire, daemon=True).start()
+            stack.callback(shelf_player.shutdown)
         if not MANAGED and os.getenv("FANYU_REMOTE_HOST"):
             from remote.shelf_remote import endpoint
 

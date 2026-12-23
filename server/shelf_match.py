@@ -95,7 +95,7 @@ def provider(e):
     return str((e.get("ProviderIds") or {}).get("Tmdb") or "")
 
 
-def mapped(idx, movies, series, episodes):
+def mapped(idx, movies, series, episodes, player=None):
     data = {}
     extra = []
     matched = set()
@@ -108,6 +108,21 @@ def mapped(idx, movies, series, episodes):
         if x["tid"]:
             (bymovie if x["movie"] else byshow)[x["tid"]].append((k, x))
 
+    files = {}
+
+    def link(row, number, season=0):
+        u = row.get("UserData") or {}
+        return dict(
+            id=row["Id"],
+            ep=number,
+            sn=season,
+            title=(row.get("Name") or "")[:140],
+            done=bool(u.get("Played")),
+            at=u.get("LastPlayedDate") or "",
+            pos=int(u.get("PlaybackPositionTicks") or 0),
+            duration=int(row.get("RunTimeTicks") or 0),
+        )
+
     def save(k, item):
         if k not in data or (item["done"], item["count"], item.get("start", False)) > (
             data[k]["done"],
@@ -115,6 +130,25 @@ def mapped(idx, movies, series, episodes):
             data[k].get("start", False),
         ):
             data[k] = item
+            if player is None:
+                return
+            if item["movie"]:
+                parts = [link(v, 0)]
+            elif "seasons" in item:
+                parts = [
+                    files[v["Id"], ss, no]
+                    for ss in sorted(item["seasons"])
+                    for no in sorted(eps[v["Id"], ss])
+                ]
+            else:
+                parts = [
+                    dict(files[v["Id"], item["season"], e[1]], ep=e[0]) for e in item["episodes"]
+                ]
+            player[str(k)] = dict(
+                title=(idx.get(k) or {}).get("n") or v.get("Name", ""),
+                movie=item["movie"],
+                parts=parts,
+            )
 
     for v in movies:
         if v.get("IsVirtualItem"):
@@ -147,6 +181,11 @@ def mapped(idx, movies, series, episodes):
         group = eps[v.get("SeriesId"), sn]
         done, start, day = user(v)
         for n in range(no, min(no + 25, max(no, v.get("IndexNumberEnd") or no) + 1)):
+            if player is not None:
+                addr = (v.get("SeriesId"), sn, n)
+                candidate = link(v, n, sn)
+                if addr not in files or candidate["at"] > files[addr]["at"]:
+                    files[addr] = candidate
             titles[v.get("SeriesId"), sn, n] = (v.get("Name") or "")[:100]
             pos = (v.get("UserData") or {}).get("PlaybackPositionTicks") or 0
             if pos and v.get("RunTimeTicks"):

@@ -154,7 +154,7 @@ function createActivity(){
    if(e.op==='visit')history=[e.id,...history.filter(n=>n!==e.id)].slice(0,150)
    if(e.op==='clear'){history=[];epoch=e.uid}
   }
-  replace([...favs],history)
+  replace([...favs],history);heroStateChanged()
  }
  function pending(){return [...memory.values()].sort((a,b)=>a.uid.localeCompare(b.uid))}
  function clearLegacy(name,previous){
@@ -225,30 +225,209 @@ function createActivity(){
  window.addEventListener('focus',kick)
  window.addEventListener('storage',e=>{if(e.key==='fanyu.activity.changed')kick()})
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)kick()})
- return {enqueue,link,detach,kick,paint,linked:()=>connected}
+ return {enqueue,link,detach,kick,paint,ready:()=>connected&&imported&&rev>=0,linked:()=>connected}
 }
 
-if(D.starter)for(const x of items)if(x.poster&&!masked(x)&&priorities.includes(x.id))D.hero[x.id]=x.poster
-const picks=[
- [400602,'#17253a','冒险旅程结束后，精灵魔法使芙莉莲再次踏上旅途，沿着昔日伙伴的足迹，重新认识那些与她共度的时光。','40%','42%'],
- [460306,'#232944','羽毛球部的猪股大喜总在清晨遇见篮球部的鹿野千夏。两人的距离，从同一座体育馆悄悄缩短到同一个屋檐下。','20%','27%'],
- [328609,'#393049','只敢在网上弹吉他的后藤一里，遇到了正在找吉他手的伊地知虹夏。她盼望已久的乐队生活，就这样意外开始了。','65%','66%'],
- [395378,'#36291c','为了救回被龙吞下的妹妹，莱欧斯一行再次进入迷宫。没有了补给，他们决定就地取材，把魔物端上餐桌。','38%','50%'],
- [160209,'#243651','深山小镇的三叶和生活在东京的泷，开始在梦里互换身体。他们靠留言熟悉彼此，却渐渐察觉到时间的错位。','55%','65%']
-].filter(v=>D.hero[v[0]]&&byid.has(v[0]))
-let slide=0,startX=0
+// A daily set is saved locally after the authenticated library & activity have loaded.
+// Match the library's KDocs calendar even if the browser is in another time zone.
+const heroDay=()=>Math.floor((Date.now()+8*3600000)/86400000)
+const banners={...Object.fromEntries(Object.entries(D.hero||{}).map(([k,v])=>[k,[v,0]])),...D.spotlight}
+// Starter and freshly imported catalogs can provide posters only.
+for(const x of items)if(!banners[x.id]&&x.poster)banners[x.id]=[x.poster,0]
+const available=items.filter(x=>!masked(x)&&x.lvl<2&&!x.g.includes('Hentai')&&x.poster&&/^[a-f0-9]{24}$/.test(banners[x.id]?.[0])&&!['CANCELLED','NOT_YET_RELEASED'].includes(x.st))
+const bannerKey=x=>x.seriesKey||x.ids[3]?.match(/^(?:movie|tv)\/\d+/)?.[0]||'bgm/'+x.id
+const heroPalette=['#14283a','#232747','#303048','#312536','#153339','#202f45']
+const brokenArt=new Set()
+function dice(s){
+ let n=2166136261
+ for(const c of s)n=Math.imul(n^c.charCodeAt(0),16777619)
+ n^=n>>>16;n=Math.imul(n,0x7feb352d);n^=n>>>15
+ return (n>>>0)/4294967296
+}
+function heroProfile(){
+ const tag=new Map(),genre=new Map(),series=new Set(),seen=new Set(),watching=new Set()
+ const increase=(dict,k,value)=>dict.set(k,(dict.get(k)||0)+value)
+ const visited=new Map(historyIds.slice(0,80).map((id,i)=>[id,1.9/(1+i/16)]))
+ for(const x of items){
+  const done=personal.match(x,'seen'),started=!done&&personal.match(x,'start')
+  if(done)seen.add(x.id)
+  if(started)watching.add(x.id)
+  const strength=(saved.has(x.id)?4:0)+(visited.get(x.id)||0)+(done?2.2:started?2.8:0)
+  if(!strength)continue
+  if(done||started||saved.has(x.id))series.add(bannerKey(x))
+  for(const g of x.g)increase(genre,g,strength/Math.sqrt(x.g.length||1))
+  for(const k of x.labels.slice(0,12))increase(tag,k,strength*Math.min(1,x.t[k][0])/Math.sqrt(1+x.labels.length*.2))
+ }
+ for(const map of [tag,genre]){
+  const high=Math.max(1,...map.values())
+  for(const [k,v] of map)map.set(k,Math.sqrt(v/high))
+ }
+ return {tag,genre,series,seen,watching,visited}
+}
+function rankHero(p,day,round,old){
+ const recent=new Map()
+ for(const [i,list] of old.entries())for(const id of list)if(!recent.has(id))recent.set(id,i)
+ const scored=[]
+ for(const x of available){
+  if(brokenArt.has(x.id))continue
+  const [img,added]=banners[x.id],family=bannerKey(x)
+  const age=day-Math.floor((added+28800)/86400)
+  const fresh=!!added&&age>=0&&age<30
+  const aligned=x.labels.map(k=>[k,(p.tag.get(k)||0)*Math.min(1,x.t[k][0])]).sort((a,b)=>b[1]-a[1])
+  const genres=x.g.map(g=>p.genre.get(g)||0).sort((a,b)=>b-a)
+  const ai=aligned.slice(0,4).reduce((sum,[,w],i)=>sum+w/(1+i*.7),0)
+  const affinity=ai*15+12*(genres[0]||0)+6*(genres[1]||0)+(p.series.has(family)?9:0)
+  const seen=p.seen.has(x.id),watching=p.watching.has(x.id)
+  const value=affinity+((x.s??61)-60)*.72+5*x.c+21*dice(day+'/'+round+'/'+x.id)+
+    (fresh?6:0)-(p.visited.has(x.id)?4:0)-(p.watching.has(x.id)?9:0)-
+    ((x.seasonNo||1)>1&&!p.series.has(family)?9:0)-(recent.has(x.id)?48/(1+recent.get(x.id)*.36):0)
+  const reason=aligned.find(([k,w])=>w>.27&&k.length<=8&&D.tagGroups[k]!=='观众提醒')
+  const label=fresh?'近期上新':p.watching.has(x.id)?'正在追看':saved.has(x.id)&&!seen?'收藏待看':p.series.has(family)&&!seen?'同系列推荐':reason?reason[0]:affinity>7?'猜你喜欢':'今日精选'
+  scored.push({x,seen,watching,family,img,value,fresh,label,affinity,repeat:recent.get(x.id)===0})
+ }
+ return scored.sort((a,b)=>Number(a.seen)-Number(b.seen)||Number(a.repeat)-Number(b.repeat)||b.value-a.value||a.x.id-b.x.id)
+}
+function chooseHero(pool,keep=[]){
+ const chosen=[],ids=new Set(),families=new Set(),images=new Set(),groups=new Map()
+ function take(v,limit=10){
+  if(!v||chosen.length>=10||ids.has(v.x.id)||families.has(v.family)||images.has(v.img))return
+  const group=v.x.g[0],count=groups.get(group)||0
+  if(count>=limit)return
+  chosen.push(v);ids.add(v.x.id);families.add(v.family);images.add(v.img);groups.set(group,count+1)
+ }
+ const lookup=new Map(pool.map(v=>[v.x.id,v]))
+ const enough=pool.filter(v=>!v.seen&&!v.watching).length>=10
+ for(const id of keep){
+  const v=lookup.get(id)
+  if(v&&!v.seen&&(!enough||!v.watching))take(v)
+ }
+ const fresh=pool.filter(v=>v.fresh&&!v.seen&&!v.watching&&!v.repeat)
+ for(const stage of [0,1,2])for(const repeat of [false,true]){
+  const slice=pool.filter(v=>(v.seen?2:v.watching?1:0)===stage&&v.repeat===repeat)
+  if(stage===0&&!repeat&&chosen.length<10){
+   take(slice.find(v=>v.affinity>7))
+   for(const v of fresh){if(chosen.filter(w=>w.fresh).length>=2)break;take(v)}
+  }
+  for(const cap of [3,10])for(const v of slice)take(v,cap)
+  if(chosen.length===10)break
+ }
+ return chosen
+}
+let picks=[],slide=0,startX=0,startY=0,heroInit=false,heroMode='',dayShown=0,firstBatch=true
+let rotation=0,stamp=performance.now(),inView=true,heroPaused=get('hero.paused',false)===true,nextPicture=null
+let heroLoadAt=0
+const cycleMs=8000
+const eligibleIDs=new Set(available.map(x=>x.id))
+function refreshHero(force=false){
+ if(!heroInit)return
+ const day=heroDay()
+ const linked=personal.can(),ready=linked&&activity.ready()
+ const mode=ready?'library':linked?'connecting':'guest'
+ const store='spotlight.v1.'+(linked?'account':'guest')
+ const cache=get(store,{})
+ const current=cache?.day===day&&Array.isArray(cache.ids)&&cache.ids.length>0
+ const keep=current&&!force?cache.ids.filter(id=>eligibleIDs.has(id)):[]
+ const old=Array.isArray(cache?.old)?cache.old.filter(Array.isArray).slice(0,6):[]
+ if(force&&picks.length)old.unshift(picks.map(v=>v.x.id))
+ else if(!current&&Array.isArray(cache?.ids))old.unshift(cache.ids.slice(0,10))
+ const round=(current&&Number.isSafeInteger(cache.round)?cache.round:0)+(force?1:0)
+ const pool=rankHero(heroProfile(),day,round,old)
+ const next=chooseHero(pool,keep)
+ const ids=next.map(v=>v.x.id)
+ const before=picks[slide]?.x.id,changed=ids.join()!==picks.map(v=>v.x.id).join()
+ const persist=mode!=='connecting'&&(ready||firstBatch===false||force)
+ if(persist)put(store,{ids,day,round,old:old.slice(0,6)})
+ heroMode=mode;dayShown=day
+ picks=next
+ if(!picks.length){$('hero').hidden=true;return}
+ if(changed||force||!$('slide').firstChild)showHero(!force&&current&&ids.includes(before)?ids.indexOf(before):0)
+ if(force)toast(changed?'已换一批推荐':'暂时没有更多合适的海报')
+}
+function heroStateChanged(){
+ if(!heroInit)return
+ const mode=personal.can()?(activity.ready()?'library':'connecting'):'guest'
+ if(mode!==heroMode||heroDay()!==dayShown||picks.some(v=>v.seen!==!!personal.match(v.x,'seen')||v.watching!==!!personal.match(v.x,'start')))refreshHero()
+}
+function heroSummary(x){
+ const note=x.intro?.replace(/^(?:剧情简介|故事简介)[：:\s]*/,'').replace(/\s+/g,' ').trim()
+ if(note&&/[\u3400-\u9fff]/.test(note)&&!/[ぁ-ゟ]/.test(note)){
+  const short=note.slice(0,83),end=Math.max(...['。','！','？'].map(c=>short.lastIndexOf(c)))
+  return end>=30?short.slice(0,end+1):short+(note.length>83?'…':'')
+ }
+ return [...x.studio.slice(0,1),...x.labels.slice(0,4)].join(' · ')||x.j||x.n
+}
+function drawHeroDots(){
+ $('dots').innerHTML=picks.map(({x},i)=>'<button type="button" aria-label="切换到'+esc(x.n)+'" aria-current="'+(i===slide)+'" title="'+esc(x.n)+'" data-slide="'+i+'" class="'+(i===slide?'on':'')+'"><img alt="" loading="lazy" src="'+art(x.poster)+'"></button>').join('')
+}
 function showHero(index){
  if(!picks.length)return
  slide=(index+picks.length)%picks.length
- const [id,bg,desc,pos,mobile]=picks[slide],x=byid.get(id)
- const s=$('slide')
- s.style.setProperty('--hero',bg);$('hero').style.setProperty('--hero',bg);s.style.setProperty('--focus',pos+' center');s.style.setProperty('--mobile',mobile)
- s.innerHTML='<img class="heroArt" alt="" fetchpriority="high" src="'+art(D.hero[id])+'"><div class="heroCopy"><div class="feature">'+icon('spark')+'精选推荐</div><h1><button data-open="'+id+'">'+esc(x.n)+'</button></h1><div class="metarow"><span class="num" title="综合评分，满分 100">'+icon('star')+score(x)+'</span><span class="sep"></span>'+[x.year,x.kind,x.ep&&x.ep>1?x.ep+' 集':'',x.genres.slice(0,2).join(' / ')].filter(Boolean).map(esc).join('<span class="sep"></span>')+'</div><p>'+esc(desc)+'</p><div class="heroActions"><button class="btn primary" data-open="'+id+'">查看详情'+icon('arrow')+'</button>'+fav(id,'btn glass',true)+'</div></div>'
- $('dots').innerHTML=picks.map(([id],i)=>{const v=byid.get(id);return '<button aria-label="切换到'+esc(v.n)+'" title="'+esc(v.n)+'" data-slide="'+i+'" class="'+(i===slide?'on':'')+'">'+(v.poster?'<img alt="" src="'+art(v.poster)+'">':'')+'</button>'}).join('')
+ const {x,img,label,fresh,seen}=picks[slide],id=x.id,s=$('slide')
+ const bg=heroPalette[id%heroPalette.length]
+ s.style.setProperty('--hero',bg);$('hero').style.setProperty('--hero',bg)
+ s.style.setProperty('--focus','50% center');s.style.setProperty('--mobile','50%')
+ const title=esc(x.n),serial=String(slide+1).padStart(2,'0')+' / '+picks.length
+ const facts=[x.year,x.kind,x.ep>1?x.ep+' 集':'',x.genres.slice(0,2).join(' / ')].filter(Boolean)
+ s.innerHTML='<img class="heroArt" alt="" fetchpriority="high" src="'+art(img)+'"><div class="heroCopy"><div class="feature" title="'+(fresh?'近 30 天新增':'今日推荐')+'">'+icon('spark')+'<span>'+esc(label)+'</span><small>'+serial+'</small></div><h1><button title="'+title+'" data-open="'+id+'">'+title+'</button></h1><div class="metarow"><span class="num" title="综合评分，满分 100">'+icon('star')+score(x)+'</span><span class="sep"></span>'+facts.map(esc).join('<span class="sep"></span>')+'</div><p>'+esc(heroSummary(x))+'</p><div class="heroActions"><button class="btn primary" data-open="'+id+'">查看详情'+icon('arrow')+'</button>'+fav(id,'btn glass',true)+(seen?'<span class="heroSeen">'+icon('eye')+'看过</span>':'')+'</div></div>'
+ s.classList.toggle('posterHero',img===x.poster)
+ const picture=s.querySelector('img')
+ picture.onerror=e=>{
+  if(!s.contains(e.target))return
+  if(brokenArt.size>=4){e.target.hidden=true;return}
+  brokenArt.add(id);refreshHero()
+ }
+ nextPicture=null
+ if($('dots').children.length!==picks.length||Array.from($('dots').children).some((b,i)=>b.title!==picks[i].x.n))drawHeroDots()
+ for(const b of $('dots').children){
+  const active=+b.dataset.slide===slide
+  b.classList.toggle('on',active);b.setAttribute('aria-current',String(active))
+ }
+ rotation=0;heroLoadAt=stamp=performance.now();$('dots').style.setProperty('--elapsed','0')
 }
-$('next').onclick=()=>showHero(slide+1);$('back').onclick=()=>showHero(slide-1)
-$('hero').addEventListener('touchstart',e=>startX=e.touches[0].clientX,{passive:true})
-$('hero').addEventListener('touchend',e=>{let delta=e.changedTouches[0].clientX-startX;if(Math.abs(delta)>60)showHero(slide-(Math.sign(delta)))},{passive:true})
+function initSpotlight(){
+ heroInit=true
+ const hero=$('hero'),buttons=document.createElement('div')
+ buttons.className='heroTools'
+ buttons.innerHTML='<button type="button" id="heroMix" title="根据收藏、浏览和观看记录换一批推荐"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></svg>换一换</button><button type="button" id="heroPause"></button>'
+ hero.append(buttons)
+ const paintPause=()=>{
+  const b=$('heroPause')
+  b.title=heroPaused?'继续轮播':'暂停轮播';b.setAttribute('aria-label',b.title)
+  b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+(heroPaused?'<path d="M7 4l12 8-12 8Z" fill="currentColor"/>':'<path d="M8 6v12m8-12v12" stroke-width="3.5"/>')+'</svg>'
+ }
+ paintPause()
+ $('heroMix').onclick=()=>refreshHero(true)
+ $('heroPause').onclick=()=>{heroPaused=!heroPaused;put('hero.paused',heroPaused);paintPause();stamp=performance.now()}
+ $('next').onclick=()=>showHero(slide+1)
+ $('back').onclick=()=>showHero(slide-1)
+ hero.addEventListener('touchstart',e=>{startX=e.touches[0].clientX;startY=e.touches[0].clientY},{passive:true})
+ hero.addEventListener('touchend',e=>{
+  const dx=e.changedTouches[0].clientX-startX,dy=e.changedTouches[0].clientY-startY
+  if(Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy)*1.4)showHero(slide-Math.sign(dx))
+ },{passive:true})
+ if(window.IntersectionObserver)new IntersectionObserver(([entry])=>{inView=entry.isIntersecting;stamp=performance.now()}).observe(hero)
+ document.addEventListener('visibilitychange',()=>{stamp=performance.now();if(!document.hidden)heroStateChanged()})
+ setInterval(()=>{
+  const t=performance.now(),dt=t-stamp;stamp=t
+  if(document.hidden||hero.hidden||!inView||document.body.dataset.scene!=='home'||document.querySelector('dialog[open]'))return
+  if(dayShown!==heroDay()||personal.can()!==(heroMode!=='guest'))heroStateChanged()
+  if(heroPaused||picks.length<2||hero.querySelector('#slide button:focus-visible')||hero.matches(':active'))return
+  const cur=$('slide').querySelector('img')
+  if(!cur?.complete&&t-heroLoadAt<10000)return
+  rotation+=Math.min(1000,dt)
+  if(rotation>=5500&&!nextPicture&&!navigator.connection?.saveData){
+   let save=false
+   try{save=localStorage.getItem('fy.watch.economy')==='1'}catch{}
+   if(!save){nextPicture=new Image();nextPicture.fetchPriority='low';nextPicture.src=art(picks[(slide+1)%picks.length].img)}
+  }
+  if(rotation>=cycleMs)showHero(slide+1)
+  else $('dots').style.setProperty('--elapsed',String(rotation/cycleMs))
+ },200)
+ refreshHero()
+ // Do not commit a guest selection while the signed-in profile is still loading.
+ setTimeout(()=>{firstBatch=false;if(heroMode==='guest')refreshHero()},4500)
+}
+
 const years=[...new Set(items.map(x=>Number(x.year)).filter(y=>Number.isInteger(y)&&y>=1000&&y<=9999))].sort((a,b)=>b-a)
 const yearBounds=years.length?Array.from({length:years[0]-years.at(-1)+1},(_,i)=>years[0]-i):[]
 const options=[
@@ -383,6 +562,7 @@ function render(resetPage=true){
  if(resetPage)pg=1
  const q=$('q').value.trim().split(/\s+/).map(normalize).filter(Boolean),sort=$('sort').value
  const active=filterInfo()
+ heroStateChanged()
  const hadHero=!$('hero').hidden
  $('hero').hidden=section!=='all'||!!q.length||!picks.length||!!genre||!!active.length||!!selected.size||sort!=='smart'||pg!==1
  $('heading').textContent=q.length?'搜索结果':headings[section]
@@ -511,10 +691,10 @@ function startBatch(id){
  if(rows)personal.batch(rows)
 }
 
-function open(id){
+function open(id,restore=false){
  cur=byid.get(id);if(!cur)return
  const x=cur
- historyIds=[id,...historyIds.filter(k=>k!==id)].slice(0,150);activity.enqueue('visit',id)
+ if(!restore){historyIds=[id,...historyIds.filter(k=>k!==id)].slice(0,150);activity.enqueue('visit',id)}
  const facts=[x.year,x.kind,x.ep&&x.kind!=='剧场版'?x.ep+' 集':'',statuses[x.st]].filter(Boolean)
  $('detail').innerHTML='<div class="profile">'+(x.poster&&!masked(x)?'<img class="glow" alt="" aria-hidden="true" src="'+art(x.poster)+'">':'')+'<div id="profileArt">'+cover(x,false)+(masked(x)?'<button id="unmask" class="textbtn" style="margin:9px 0">'+(revealed.has(x.id)?'收起封面':'显示封面')+'</button>':'')+'</div><div><h2 id="dialogName">'+esc(x.n)+'</h2><div class="jname">'+esc(x.j===x.n?x.alt[0]:x.j)+'</div><div class="facts">'+facts.map(esc).join('<span class="sep"></span>')+'</div><div class="infotags">'+x.genres.map(g=>'<span>'+esc(g)+'</span>').join('')+(x.lvl===2?'<span class="risk">成人相关</span>':x.wt===1?'<span>福利候选</span>':x.wt===3?'<span>强佐证</span>':'')+'</div><div class="numline"><span class="num">'+icon('star')+score(x)+'</span><small>综合分 · 可信度'+grade(x.c)+'</small>'+fav(id,'btn primary',true)+'</div></div></div><div class="tabline">'+['概览与评分','角色资料 '+x.cast.length,'AI 标签 '+x.labels.length].map((t,i)=>'<button data-tab="'+i+'">'+t+'</button>').join('')+'</div><div id="section" class="section"></div>'
  tabBody(0);personal.profile(x);seasons(x);present()
@@ -551,7 +731,7 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('button,a.brand')
  if(!b)return
  const d=b.dataset
- if(b.classList.contains('brand')){e.preventDefault();navigate('all')}
+ if(b.classList.contains('brand')){e.preventDefault();personal.catalogPage('all')}
  else if(d.fav)toggleFav(+d.fav)
  else if(d.discover)openDiscovery()
  else if(d.disctab)showCases(d.disctab)
@@ -559,7 +739,7 @@ document.addEventListener('click',e=>{
  else if(d.open)open(+d.open)
  else if(d.tab){tabBody(+d.tab);$('detail').scrollTop=0}
  else if(d.slide)showHero(+d.slide)
- else if(d.page)navigate(d.page)
+ else if(d.page)personal.catalogPage(d.page)
  else if(d.pg){pg=+d.pg;render(false);scrollLibrary()}
  else if(d.genre!==undefined){genre=d.genre;render()}
  else if(d.group){showGroup(b.getAttribute('aria-expanded')==='true'?'':d.group);filterInfo()}
@@ -575,7 +755,13 @@ document.addEventListener('click',e=>{
  }
 })
 document.addEventListener('keydown',e=>{
- if($('dialog').open||e.ctrlKey||e.metaKey||e.altKey)return
+ if(document.querySelector('dialog[open]')||e.ctrlKey||e.metaKey||e.altKey)return
+ if(document.body.dataset.scene!=='home'){
+  const input=$('mineQ')
+  if(e.key==='/'&&input&&!e.target.matches('input,textarea,select')){e.preventDefault();input.focus()}
+  if(e.key==='Escape'&&input&&document.activeElement===input){input.value='';input.oninput();input.blur()}
+  return
+ }
  if(e.key==='/'&&document.activeElement!==$('q')){e.preventDefault();$('q').focus()}
  if(e.key==='Escape'&&document.activeElement===$('q')){$('q').value='';$('q').blur();render()}
 })
@@ -598,14 +784,12 @@ if(window.FANYU_MANAGED){
    }
   }).catch(()=>{})
 }
-const personal=window.createShelfTools({$,esc,icon,byid,items,render,show:open,present,toast,activity,refreshSeries:x=>seasons(x,true)})
+const personal=window.createShelfTools({$,esc,art,icon,byid,items,render,show:open,present,toast,activity,navigate,getSection:()=>section,refreshSeries:x=>seasons(x,true)})
 if(discovery.status){
  const entry=document.createElement('button');entry.id='scanEntry';entry.dataset.discover='true'
  entry.innerHTML=icon('library')+'系列发现'
  $('total').after(entry)
 }
 filters.watch=(x,v)=>personal.match(x,v)
-$('hero').addEventListener('click',()=>queueMicrotask(personal.paint))
-$('dots').addEventListener('animationend',e=>{if(e.animationName==='heroTimer'){showHero(slide+1);personal.paint()}})
-showHero(0);render()
+initSpotlight();render();personal.startPages()
 })()

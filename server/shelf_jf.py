@@ -32,7 +32,9 @@ class Client:
         ).encode()
         if sid:
             data = jf.jf_req(
-                "/Shows/" + sid + "/Seasons?UserId=" + self.uid + "&Fields=Path", self.token, _tries=1
+                "/Shows/" + sid + "/Seasons?UserId=" + self.uid + "&Fields=Path",
+                self.token,
+                _tries=1,
             )
             matches = [
                 s["Id"]
@@ -98,7 +100,9 @@ class Client:
             ]
             shows = fetch(views[JF_TV], "Series")
             episodes = fetch(views[JF_TV], "Episode")
-            data, extra, n = mapped(idx, movies, shows, episodes)
+            play = {}
+            data, extra, n = mapped(idx, movies, shows, episodes, play)
+            self.play_index = {"uid": self.uid, "items": play}
             self.show_paths = {
                 ((r.get("Path") or "").rstrip("/"), provider(r)): r["Id"]
                 for r in shows

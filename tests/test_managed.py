@@ -16,7 +16,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @unittest.skipUnless(sys.version_info >= (3, 11), "The managed image uses Python 3.12")
-class ManagedTests(unittest.TestCase):
+class ManagedServer(unittest.TestCase):
+    @classmethod
+    def integrations(cls):
+        return {}
+
     @classmethod
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory()
@@ -26,6 +30,7 @@ class ManagedTests(unittest.TestCase):
             k: v for k, v in os.environ.items() if not k.startswith(("FANYU_", "JELLYFIN_", "TMDB_"))
         }
         clean.update(FANYU_MANAGED="1", FANYU_HOME=folder.name, FANYU_PORT="0", PYTHONUTF8="1")
+        clean.update(cls.integrations())
         proc = subprocess.Popen(
             [sys.executable, "-u", str(ROOT / "server/fanyu.py")],
             stdout=subprocess.PIPE,
@@ -54,6 +59,7 @@ class ManagedTests(unittest.TestCase):
                     "Content-Type": "application/json",
                     "Origin": self.origin,
                     "Cookie": cookie,
+                    "Connection": "close",
                     **headers,
                 },
             )
@@ -61,10 +67,13 @@ class ManagedTests(unittest.TestCase):
             self.assertEqual(response.status, status, path)
             return response.read(), response.getheader("Set-Cookie", "")
 
+
+class ManagedTests(ManagedServer):
     def test_access_and_settings(self):
         self.call("/", 303)
         self.call("/settings", 303)
         self.call("/catalog.js", 401)
+        self.call("/api/player", 401, {"action": "recent"})
         self.call("/api/settings", 401, {"op": "state"})
         self.call("/healthz", 403, Host="example.org")
         self.call("/auth/login", 403, {}, Origin="https://example.org")
@@ -81,6 +90,11 @@ class ManagedTests(unittest.TestCase):
         self.assertNotIn(password, (self.private / "owner.json").read_text())
         self.call("/auth/login", 409, setup)
         self.call("/settings", 200, cookie=cookie)
+        for asset in ("player.css", "player.js", "hls.min.js", "ass.min.js"):
+            self.call("/" + asset, 200, cookie=cookie)
+        self.call("/api/player", 403, {"action": "recent"}, cookie, Origin="https://example.org")
+        body, _ = self.call("/api/player", 200, {"action": "recent"}, cookie)
+        self.assertEqual(json.loads(body)["recent"], [])
         self.call("/private/owner.json", 404, cookie=cookie)
         data, _ = self.call("/api/settings", 200, {"op": "state"}, cookie)
         config = json.loads(data)

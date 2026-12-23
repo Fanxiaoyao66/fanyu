@@ -483,7 +483,8 @@ class ManagedShelf(Shelf):
             return self.reply(200, {}, token="")
         if self.headers.get("Content-Type") != "application/json":
             return self.reply(415)
-        if self.path == "/api/personal":
+        if self.path in ("/api/personal", "/api/player"):
+            self.media_secure = self.headers["Origin"].startswith("https://")
             self.local()
             return super().do_POST()
         if self.path not in ("/auth/login", "/api/settings"):

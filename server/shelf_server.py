@@ -12,6 +12,10 @@ WEB = {
     "/index.html": ("shelf.html", "text/html; charset=utf-8"),
     "/mode.js": ("mode.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/player.js": ("player.js", "text/javascript; charset=utf-8"),
+    "/player.css": ("player.css", "text/css; charset=utf-8"),
+    "/hls.min.js": ("hls.min.js", "text/javascript; charset=utf-8"),
+    "/ass.min.js": ("ass.min.js", "text/javascript; charset=utf-8"),
     "/personal.js": ("personal.js", "text/javascript; charset=utf-8"),
     "/theme.css": ("theme.css", "text/css; charset=utf-8"),
     "/mark.svg": ("mark.svg", "image/svg+xml"),
@@ -36,7 +40,7 @@ class Shelf(BaseHTTPRequestHandler):
     def do_POST(self):
         host = self.headers.get("Host", "")
         if (
-            self.path != "/api/personal"
+            self.path not in ("/api/personal", "/api/player")
             or host.split(":")[0].lower() not in HOSTS
             or self.headers.get("Origin") != "http://" + host
             or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
@@ -46,6 +50,10 @@ class Shelf(BaseHTTPRequestHandler):
         ):
             self.send_error(403)
             return
+        if self.path == "/api/player":
+            from shelf_player import Media
+
+            return Media(self).do_POST()
         try:
             n = int(self.headers.get("Content-Length", "0"))
             if not 1 <= n <= 300:
@@ -84,6 +92,10 @@ class Shelf(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         path = self.path.partition("?")[0]
+        if path.startswith("/play/"):
+            from shelf_player import Media
+
+            return Media(self).do_GET()
         art = False
         gz = False
         if path in WEB:
@@ -129,7 +141,7 @@ class Shelf(BaseHTTPRequestHandler):
                 self.send_header("X-Frame-Options", "DENY")
                 self.send_header(
                     "Content-Security-Policy",
-                    "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data: https://image.tmdb.org https://s4.anilist.co https://s.anilist.co; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'",
+                    "default-src 'none'; script-src 'self'; connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; font-src 'self' data:; img-src 'self' data: https://image.tmdb.org https://s4.anilist.co https://s.anilist.co; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'",
                 )
                 if path == "/catalog.js":
                     self.send_header("Vary", "Accept-Encoding")

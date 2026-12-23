@@ -276,7 +276,8 @@ button.markBtn:hover{border-color:var(--accent)}
 .epSheet>.dlHeader{justify-content:space-between}.epSheet .dlHeader small{color:var(--warn)}
 .epGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(61px,1fr));gap:6px;margin:10px 0 6px;max-height:308px;overflow:auto;scrollbar-width:thin}
 .epCell{font-size:14px;text-align:center;padding:6px 0 5px;border-radius:10px;background:transparent;border:1px dashed var(--line);color:var(--muted);line-height:1.35}
-.epCell:disabled{cursor:default;opacity:1}.epCell:not(:disabled):hover{border-color:var(--main);box-shadow:inset 0 0 0 1px var(--main);transform:translateY(-1px)}
+.epCell:disabled{cursor:default;opacity:1}.epCell:not(:disabled):hover{border-color:var(--main);box-shadow:inset 0 0 0 1px var(--main)}
+.epCell:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
 .epCell span{display:block;font-size:11px;margin-top:1px}
 .epCell.in,.epCell.get{background:var(--paper);color:var(--fg);border-style:solid}.epCell.in span{color:var(--dim)}
 .epCell.played,.epCell.watching,.epCell.loading{background:var(--tint);color:var(--main);border:1px solid transparent}
@@ -454,3 +455,75 @@ button.markBtn:hover{border-color:var(--accent)}
 @media(min-width:781px) and (max-width:1040px){body.managed .mastbar nav button{padding-inline:7px}}
 @media(max-width:780px){body.managed #about{display:none}}
 @media(max-width:390px){body.managed .mastbar nav button{padding-inline:clamp(4px,calc(10vw - 28px),10px)}}
+
+/* Daily showcase. The clock is independent of CSS animations. */
+#hero .heroTools{position:absolute;top:22px;right:2.6%;display:flex;align-items:center;gap:7px;z-index:3}
+.heroTools button{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:35px;color:#fff;background:#0b172bb8;border:1px solid #ffffff35;box-shadow:0 2px 12px #06132620;backdrop-filter:blur(10px);border-radius:18px;font-weight:600;font-size:13px;white-space:nowrap;padding:0 13px}
+.heroTools button:hover{background:#142837ee;color:#92ffea}
+.heroTools svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+#heroPause{width:35px;padding:0}
+#hero button:focus-visible{outline:2px solid #81fbe0;outline-offset:3px}
+#hero .feature{letter-spacing:.6px;white-space:nowrap;max-width:100%}
+#hero .feature span{overflow:hidden;text-overflow:ellipsis}
+#hero .feature small{color:#fff;font-size:11px;font-variant-numeric:tabular-nums;border-left:1px solid #ffffff55;padding-left:9px;margin-left:2px}
+#hero .heroCopy{min-width:0}
+#hero h1{width:100%}
+#hero h1 button,#hero .heroCopy p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;max-width:100%;overflow-wrap:anywhere}
+#hero h1 button{line-height:1.24}
+#hero .heroCopy p{min-height:3.7em}
+#hero .heroArt{background:var(--hero)}
+#hero #dots button{background-color:#16233994}
+#hero #dots .on:after{animation:none;transform:scaleX(var(--elapsed,0))}
+#hero #dots{gap:clamp(5px,.6vw,10px)}
+#hero #dots button:has(img){width:clamp(29px,2.72vw,46px);height:auto;aspect-ratio: .714;display:block}
+#hero #dots button:has(img) img{display:block;height:100%;width:100%;object-fit:cover}
+#hero #dots button:has(img):before{display:none}
+@media(min-width:961px){
+ #hero #slide{min-height:clamp(368px,29vw,454px)}
+ #hero #slide:after{background:linear-gradient(90deg,var(--hero) 0%,var(--hero) 18%,color-mix(in srgb,var(--hero) 95%,transparent) 29%,color-mix(in srgb,var(--hero) 78%,transparent) 41%,transparent 73%),linear-gradient(0deg,#08112488,transparent 37%)}
+ #hero .heroCopy{width:41%;max-width:calc(90% - 415px)}
+ #hero .heroCopy{margin-block:25px}
+ #hero h1{font-size:clamp(31px,3vw,48px)}
+ #hero .heroCopy h1 button{min-height:1.24em}
+ #hero .heroCopy p{max-width:min(100%,430px)}
+ #heroNav{gap:7px}
+}
+@media(max-width:960px){
+ #hero #dots{display:none}
+ #hero .heroTools{right:18px;top:16px}
+ #hero .heroCopy{max-width:60%}
+ #hero h1{font-size:clamp(25px,3.8vw,33px)}
+ #hero .heroCopy p{font-size:13px}
+ #heroNav{gap:6px}
+ #heroNav>button{width:34px;height:34px}
+}
+@media(min-width:561px) and (max-width:960px){
+ #hero #slide{min-height:345px}
+ #hero #slide:after{background:linear-gradient(90deg,var(--hero) 15%,#0b172ac4 50%,#0b172a26 90%)}
+ #hero .heroCopy{margin-block:22px}
+}
+@media(max-width:560px){
+ #hero .heroTools{top:14px;right:13px;gap:5px}
+ #hero .heroTools button{height:30px;font-size:12px;padding:0 10px;gap:5px}
+ #hero #heroPause{padding:0;width:30px}
+ #hero .heroTools svg{width:14px;height:14px}
+ #hero .heroCopy{width:calc(100% - 36px);max-width:100%;margin-top:146px}
+ #hero .feature{left:-4px;top:-132px;max-width:calc(100% - 123px);height:30px;gap:4px}
+ #hero .feature small{padding-left:6px;font-size:10px}
+ #hero .heroActions{gap:7px}
+ #hero .heroSeen{display:none}
+ #hero .heroCopy p{font-size:12px;min-height:3.5em}
+ #hero .heroArt{height:66%}
+ #hero #slide:after{background:linear-gradient(0deg,var(--hero) 36%,color-mix(in srgb,var(--hero) 90%,transparent) 49%,transparent 76%),linear-gradient(155deg,#0a132647,transparent)}
+ #hero h1 button{text-shadow:0 1px 10px #09122bbb}
+ #hero .heroCopy p{margin-bottom:15px}
+}
+@media(max-width:374px){
+ #hero .feature{padding:0 8px}
+ #hero .feature svg,#hero .heroActions .primary svg{display:none}
+ #hero .heroActions .btn{padding:0 9px}
+ #heroNav>button{width:30px;height:30px}
+}
+/* Show the complete portrait when the starter catalog has no wide artwork. */
+#hero .posterHero .heroArt{object-fit:contain;object-position:78% center;animation:fade .4s ease both}
+@media(max-width:700px){#hero .posterHero .heroArt{object-position:64% top}}

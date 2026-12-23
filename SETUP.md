@@ -39,6 +39,19 @@ docker compose logs fanyu
 
 已保存的密码、Cookie 和 API Key 不会回填到浏览器。字段留空时保留原值。更换 Jellyfin 服务器或账号需要重新输入密码。
 
+## 片库与播放
+
+保存 Jellyfin 配置后，等待首次同步完成，打开「我的片库」。浏览器可以收藏本站的 `/#/library/own`。点击封面直接播放，已匹配的番剧还可点击标题，在作品详情中选集。只要 Jellyfin 账号有相应的播放权限，就可以观看已入库的媒体，无需配置夸克或开启下载。
+
+- **观看进度**　番屿从 Jellyfin 读取续播位置，并在播放、暂停和退出时向同一账号回报进度。同一个番屿实例的家庭成员共用这个账号。「我的片库」里的手动标记只保存在番屿，播放器中的已看操作会更新 Jellyfin。
+- **音轨和字幕**　优先使用浏览器可播放的格式。遇到不兼容的编码、图片字幕或复杂字幕特效，可切换兼容播放或启用字幕烧录。请先确认 Jellyfin 允许该用户转码，并留意服务端负载。
+- **网络和流量**　视频、字幕和播放清单都通过当前番屿地址传输。外网反向代理需支持长连接和 HTTP Range，媒体流量会经过代理。播放器的流量面板可开启热点节流，目标为 480p，减少预加载并暂停自动连播。统计仅为此浏览器的估算值。
+- **使用 Jellyfin 打开**　首次使用请填写浏览器能访问的 Jellyfin 网页地址，地址仅保存在当前浏览器中。该地址可以与容器连接 Jellyfin 的地址不同。
+
+已有 Git 部署可在仓库目录运行 `git pull --ff-only` 和 `docker compose up -d --build`。保留原有数据挂载，更新容器时正在播放的视频会中断。
+
+播放器按需从本站加载 [hls.js 1.7.5](https://github.com/video-dev/hls.js) 和 [assjs 0.1.11](https://github.com/weizhenye/ASS)。两个库的许可证分别保留在 [hls.min.js](server/hls.min.js) 和 [ass.min.js](server/ass.min.js) 文件开头。
+
 ## 下载与存储
 
 假设 NAS 上的剧集目录为 `/srv/video/tv`，电影目录为 `/srv/video/movies`，Jellyfin 将 `/srv/video` 挂载为 `/library`。按下表配置即可让两个容器看到同一批文件。

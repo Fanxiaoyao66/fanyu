@@ -111,6 +111,10 @@ class State(SourceWatches):
                     self.idx = idx
                     self.stamp = stamp
                     self.info = view
+                    if getattr(self.jf, "play_index", None):
+                        from shelf_player import lib
+
+                        lib.publish(self.jf.play_index, self.pending)
                     self.error = "夸克任务暂不可用" if unavailable else ""
                     if DOWNLOADS:
                         self.reconcile()
@@ -566,6 +570,10 @@ class State(SourceWatches):
         act = req.get("action")
         if self.restarting:
             raise Reject("设置正在应用")
+        if act == "playbackChanged":
+            if ts() - self.lastAttempt > 4:
+                self.pending.set()
+            return 200, {"ok": True}
         mgr = self.manager
         qauth = None
         if mgr and mgr.linked():
