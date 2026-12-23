@@ -25,6 +25,7 @@ DEFAULTS = dict(
     scan=False,
     download=False,
     refresh=False,
+    kdocs=False,
     recommend=False,
 )
 PUBLIC = set(DEFAULTS) - {"password", "tmdb"}
@@ -305,7 +306,7 @@ class Manager:
             return test_jellyfin(fields(self.config, req.get("values")))
         if op == "testTmdb":
             return test_tmdb(fields(self.config, req.get("values")))
-        if op in ("refresh", "series", "recommend", "retryScan"):
+        if op in ("refresh", "series", "recommend", "retryScan", "kdocs"):
             return self.jobs.launch(op)
         if op == "sync":
             if not self.config["url"]:

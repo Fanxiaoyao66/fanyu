@@ -274,6 +274,14 @@ def run():
     d, jobs = index()
 
     def publish():
+        added = {
+            row["kdocs_id"]: row["kdocs_added"]
+            for row in read(ROOT / "anime_catalog_enriched.json")
+            if row.get("kdocs_id") and row.get("kdocs_added")
+        }
+        for item in d["items"]:
+            if item["id"] in added:
+                item["kdocsAdded"] = added[item["id"]]
         buf = b"window.SHELF=" + compact(d) + b";"
         put(PUB / "catalog.js.gz", gzip.compress(buf, compresslevel=5, mtime=0))
         put(PUB / "catalog.js", buf)

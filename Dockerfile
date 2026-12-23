@@ -7,10 +7,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONUTF8=1 \
     OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 WORKDIR /app
 RUN apt-get -o Acquire::Retries=3 update -qq && \
-    apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends ca-certificates aria2 curl ffmpeg p7zip-full libgomp1 fonts-dejavu-core && \
+    apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends ca-certificates aria2 curl ffmpeg p7zip-full libgomp1 fonts-dejavu-core chromium-headless-shell fonts-wqy-zenhei && \
     rm -rf /var/lib/apt/lists/*
 COPY requirements.txt /app/
-RUN pip install --disable-pip-version-check --no-cache-dir -r requirements.txt
+RUN pip install --disable-pip-version-check --no-cache-dir -r requirements.txt playwright==1.56.0
 # Unmodified AGPL-3.0 client from Cp0204/quark_auto_save v0.8.6. Keep its source in the image.
 RUN mkdir /opt/quark && curl --fail --proto '=https' --retry 3 -sSL \
     https://raw.githubusercontent.com/Cp0204/quark_auto_save/62798d127263f6aeb12e4aadc8a394f7e190f6ca/quark_auto_save.py \

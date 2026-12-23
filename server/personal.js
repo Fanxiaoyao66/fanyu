@@ -2,7 +2,7 @@
 const remote=!!window.FANYU_MANAGED||location.protocol==="https:"
 let key=remote?'session':''
 if(remote){
- if(location.hash&&!/^#\/(?:library|watch|saved|history|picks)(?:\/|$)/.test(location.hash))history.replaceState(null,'',location.pathname+location.search)
+ if(location.hash&&!/^#\/(?:library|watch|saved|history|picks|updates)(?:\/|$)/.test(location.hash))history.replaceState(null,'',location.pathname+location.search)
  window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
  window.addEventListener('storage',e=>{if(e.key==='fanyu.signedout')location.replace('/login')})
 }
@@ -548,6 +548,7 @@ const editing=new Set(),drafts=new Map(),inspected=new Set()
   if(pop&&routed===location.hash&&scene===p.name)return
   routeNo++;routed=location.hash
   pendingView=null
+  if(p.name==='watch'&&$('syncLog')?.open)$('syncLog').close()
   if($('dialog').open)$('dialog').close()
   if(prev==='watch'&&p.name!=='watch')watch?.close()
   scene=p.name
@@ -676,7 +677,7 @@ const pageSize=36
    if($('accessCode'))$('accessCode').onkeydown=e=>{if(e.key==='Enter')$('login').click()}
    return
   }
-  page.innerHTML=top+'<div class="myTools"><button id="syncMe">'+symbol('sync')+'立即同步</button></div></header>'+
+  page.innerHTML=top+'<div class="myTools">'+(window.FANYU_MANAGED?'<button data-sl-mine>'+symbol('log')+'同步记录</button>':'')+'<button id="syncMe" title="同步 Jellyfin 观看记录">'+symbol('sync')+'立即同步</button></div></header>'+
    '<button id="quarkEntry" type="button" hidden><strong>夸克登录已过期</strong><span>扫码登录 ›</span></button>'+
    '<div class="myLayout"><aside class="myRail"><div id="mineTabs" aria-label="片库分类"></div><button id="unlink" class="mySignOut">'+symbol('exit')+'退出此设备</button></aside>'+
    '<section class="myContent"><div class="myBar"><h2 id="myGroup"></h2><span id="myCount"></span><label class="mySearch">'+icon('search')+'<input type="search" placeholder="搜索我的片库" id="mineQ" aria-label="在片库中搜索"></label>'+
@@ -892,6 +893,176 @@ async function batch(rows){
  }catch(e){toast('已提交 '+done+' 项，'+e.message)}
  finally{sending=false;repaint();later()}
 }
+
+// The personal API handles both the authenticated reverse proxy and a linked LAN browser.
+function mountHistory(){
+ if(!window.FANYU_MANAGED)return
+ const glyph=(d)=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+d+'"/></svg>'
+ const clockIcon=glyph('M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2')
+ const arrow=glyph('M9 6l6 6-6 6')
+ const syncIcon=glyph('M4 9a8 8 0 0 1 14-2l2 2m0-5v5h-5M20 15a8 8 0 0 1-14 2l-2-2m0 5v-5h5')
+ const line=$('total').parentElement
+ const entry=document.createElement('button')
+ entry.id='logEntry';entry.innerHTML=clockIcon+'同步记录'
+ line.insertBefore(entry,line.querySelector('.controls'))
+ const box=document.createElement('dialog')
+ box.id='syncLog';box.setAttribute('aria-labelledby','slTitle')
+ document.body.appendChild(box)
+ const confirmBox=document.createElement('dialog')
+ confirmBox.id='slConfirm';confirmBox.setAttribute('aria-labelledby','slConfirmTitle')
+ document.body.appendChild(confirmBox)
+ const labels={added:'新增动漫',sources:'片源更新',expired:'已失效',review:'待核对',undo:'已撤回'}
+ const type={weekly:'每周同步',manual:'手动同步',rollback:'回滚'}
+ let query={},data,timer,seq=0,working=false,previous,rollbackId=0
+ const fmt=(t,short=false)=>{
+  if(!t)return '暂无'
+  const s=new Date(t*1000+28800000).toISOString()
+  return s.slice(short?5:0,10).replaceAll('-','/')+' '+s.slice(11,16)
+ }
+ const period=(week)=>{
+  const end=new Date(Date.parse(week+'T00:00:00Z')+6*864e5).toISOString()
+  return week.replaceAll('-','/')+' – '+end.slice(5,10).replace('-','/')
+ }
+ const badge=r=>r.restored?'已回滚':r.status==='failed'?'失败':r.status==='running'?'同步中':r.kind==='rollback'?'已完成':r.changed?'已更新':'无变更'
+ const renderTitle=(it,grid)=>{
+  const work=byid.get(Number(it.id))
+  const picture=work?.poster&&!(work.mask??work.lvl>=2)&&/^[0-9a-f]{24}$/.test(work.poster)
+  const img='<span class="slPoster">'+(picture?'<img src="'+esc(art(work.poster))+'" alt="" loading="lazy">':'')+'<i>'+icon('library')+'</i></span>'
+  const title=esc(it.title||work?.n||'未识别条目')
+  const meta=grid?[work?.year,work?.kind,work?.ep>1?work.ep+' 集':''].filter(Boolean).join(' · '):''
+  const caption=esc(meta||it.note)
+  const content=(grid||work?img:'')+'<span class="slName"><strong>'+title+'</strong><small>'+caption+'</small></span>'
+  const note=!grid&&it.ref?'<code title="片源编号">#'+esc(it.ref)+'</code>':''
+  if(work)return '<button class="slItem" data-sl-detail="'+work.id+'" title="'+title+'">'+content+note+(grid?'':arrow)+'</button>'
+  return '<div class="slItem passive">'+content+note+'</div>'
+ }
+ function paintLog(){
+  const d=data, r=d.runs.find(v=>v.id===d.selected), ready=!d.busy&&!working
+  const heading=r?'第 '+r.id+' 次记录':d.week===d.today?'本周概览':'当周概览'
+  const tabs=Object.entries(labels).filter(([k])=>k!=='undo'||d.counts.undo||d.group===k).map(([k,v])=>'<button data-sl-tab="'+k+'" aria-pressed="'+(k===d.group)+'">'+v+'<b>'+d.counts[k]+'</b></button>').join('')
+  const timelines=d.runs.map(v=>'<button class="slRun" data-sl-run="'+v.id+'" aria-pressed="'+(v.id===d.selected)+'"><span><b>'+type[v.kind]+'</b><em class="s-'+v.status+'">'+badge(v)+'</em></span><small>'+fmt(v.started,true)+' · #'+v.id+'</small><small>'+(v.kind==='rollback'?'撤回 #'+v.origin+' 的变更':v.status==='failed'?'未完成 · '+esc(v.phase):v.status==='running'?esc(v.phase):'新增 '+v.counts.added+' 部 · 片源 '+v.counts.sources+' 条')+'</small></button>').join('')
+  let note=r?[
+    r.kind==='rollback'?'回滚 #'+r.origin:fmt(r.started,true)+' '+type[r.kind],
+    r.ended?'耗时 '+Math.max(0,r.ended-r.started)+' 秒':r.phase,
+    r.pairs?r.pairs.toLocaleString()+' 组片名与链接':'',
+    r.shares?r.shares.toLocaleString()+' 个分享':'',
+    r.before_n?'片单 '+r.before_n+(r.after_n!=null?' → '+r.after_n:'')+' 条':'',
+    r.recovered?'从备份还原，失效状态取自还原时的巡检':''
+  ].filter(Boolean).join(' · '):'共 '+d.runs.length+' 次记录 · 新增按作品去重，失效和待核对取当周最后一次成功同步的结果'
+  const canUndo=r?.status==='ok'&&r?.changed&&!r.restored&&r.kind!=='rollback'
+  const grid=d.group==='added'
+  const explanation={added:'首次出现在番屿的作品和分季。',sources:'新链接作为备用源保留，已有作品补录的片源也计入此处。编号用于区分不同分享。',expired:'同步时巡检已确认失效的链接，其他版本可能仍可用。',review:'未核实的分享暂不绑定，原链接保持不变。',undo:'只撤回相应的片单变更，NAS 媒体和个人记录保持不变。'}[d.group]
+  const msg=r?.message||r?.restored&&'这次变更已由记录 #'+r.restored+' 撤回。'||(!r&&d.runs[0]?.status==='failed'?'最近一次同步失败 · '+d.runs[0].message:'')
+  const top='<div class="slTop"><span class="slLogo">'+clockIcon+'</span><div><h2 id="slTitle">同步记录</h2><p>金山文档 · '+(d.enabled?'每周一 03:30 自动更新':'自动同步未开启')+'</p></div><button class="slSync" data-sl-sync '+(ready?'':'disabled')+'>'+syncIcon+(d.busy?'执行中':'立即同步')+'</button><button class="slExit" aria-label="关闭同步记录" data-sl-close>'+icon('x')+'</button></div>'
+  const side='<aside><label for="slWeek">按周查看</label><select id="slWeek" aria-label="选择同步周次">'+d.weeks.map(w=>'<option value="'+w+'" '+(w===d.week?'selected':'')+'>'+period(w)+'</option>').join('')+'</select><div class="slTimeline"><button class="slSummary" data-sl-run="0" aria-pressed="'+!r+'">'+icon('library')+'整周汇总</button>'+timelines+'</div></aside>'
+  const state=d.busy?'<span class="slBusy">'+syncIcon+esc(d.busy.text)+'…</span>':'<span>最近成功　'+fmt(d.last)+'</span>'
+  const strip='<div class="slTimes">'+state+(d.enabled?'<span>下次同步　'+fmt(d.next)+'<small> UTC+8</small></span>':'<a href="/settings#tasks">设置每周同步 ›</a>')+'</div>'
+  const body='<div class="slBody"><div class="slHeading"><h3>'+heading+'</h3>'+(canUndo?'<button class="slRollback" data-sl-back="'+r.id+'" '+(ready?'':'disabled')+'>回滚本次</button>':'')+'</div><p class="slMeta">'+esc(note)+'</p>'+(msg?'<p class="slNote">'+esc(msg)+'</p>':'')+'<div class="slTabs">'+tabs+'</div><p class="slExplain">'+explanation+'</p>'+
+   (d.items.length?'<div class="'+(grid?'slGrid':'slList')+'">'+d.items.map(it=>renderTitle(it,grid)).join('')+'</div>':'<div class="slEmpty">'+clockIcon+'<strong>'+(d.busy?'任务进行中':!d.runs.length?'本周还没有同步记录':'暂无'+labels[d.group])+'</strong><span>'+(d.busy?'完成后会自动更新。':!d.runs.length?'可以切换周次，也可以立即同步。':'可切换分类或查看其他周次。')+'</span></div>')+
+   (d.pages>1?'<div class="slPages"><button data-sl-pg="'+(d.page-1)+'" '+(d.page===1?'disabled':'')+'>上一页</button><span>'+d.page+' / '+d.pages+'</span><button data-sl-pg="'+(d.page+1)+'" '+(d.page===d.pages?'disabled':'')+'>下一页</button></div>':'')+'</div>'
+  const scroll=box.querySelector('.slBody')?.scrollTop||0, aside=box.querySelector('.slTimeline')
+  const left=aside?.scrollLeft||0, up=aside?.scrollTop||0
+  box.innerHTML=top+strip+'<div class="slLayout">'+side+body+'</div>'
+  const list=box.querySelector('.slTimeline')
+  list.scrollLeft=left;list.scrollTop=up
+  if(list.scrollWidth>list.clientWidth+1){
+   const hint=document.createElement('small')
+   hint.textContent='滑动查看批次'
+   hint.style.marginLeft='auto'
+   box.querySelector('aside').insertBefore(hint,list)
+  }
+  if(previous===JSON.stringify(query))box.querySelector('.slBody').scrollTop=scroll
+  previous=JSON.stringify(query)
+  $('slWeek').onchange=e=>loadLog({week:e.target.value,run:0,group:'added',page:1})
+ }
+ async function callLog(action,params){
+  const r=await request(action,params)
+  if(r.status===401){
+   box.close()
+   if(remote)location.replace('/login');else mine('connect')
+   throw Error('请先连接个人片库')
+  }
+  const value=await r.json()
+  if(!r.ok)throw Error(value.error||'同步记录暂时不可用')
+  return value
+ }
+ async function loadLog(changes={}){
+  if(!box.open)return
+  clearTimeout(timer)
+  const num=++seq
+  Object.assign(query,changes)
+  try{
+   const d=await callLog('catalogHistory',query)
+   if(num!==seq||!box.open)return
+   const finished=data?.busy&&!d.busy
+   data=d
+   if(finished&&d.week===d.today&&d.runs[0]?.status==='ok'&&(d.runs[0]?.changed||d.runs[0]?.kind==='rollback')&&!$('dialog').open){
+    try{sessionStorage.setItem('shelf.returnToLog',d.runs[0]?.kind==='rollback'?'undo':'added');location.reload();return}catch{}
+   }
+   paintLog()
+   if(d.busy)timer=setTimeout(()=>loadLog(),3000)
+  }catch(e){
+   if(num!==seq||!box.open)return
+   box.innerHTML='<div class="slEmpty"><strong>'+esc(e.message||'连接失败')+'</strong><button data-sl-retry>重新读取</button><button data-sl-close>关闭</button></div>'
+  }
+ }
+ function openLog(tab='added'){
+  if(!key){mine('connect');return}
+  if($('dialog').open)$('dialog').close()
+  query={page:1,group:tab==='undo'?'undo':'added',run:0};data=null;previous=''
+  box.innerHTML='<div class="slEmpty">正在读取同步记录…<button data-sl-close>关闭</button></div>'
+  if(!box.open)box.showModal()
+  loadLog()
+ }
+ async function submitLog(id){
+  if(working||data?.busy)return
+  working=true
+  box.querySelectorAll('[data-sl-sync],[data-sl-back]').forEach(v=>v.disabled=true)
+  try{
+   await callLog(id?'catalogRollback':'catalogRefresh',id?{run:id,confirm:true}:{})
+   data.busy={text:'等待执行'}
+   query={page:1,run:0,group:id?'undo':'added'}
+   await loadLog()
+  }catch(e){
+   if(box.open){paintLog();const error=document.createElement('p');error.className='slNote';error.textContent=e.message;box.querySelector('.slBody').prepend(error)}
+  }finally{working=false;if(box.open&&!data?.busy)box.querySelectorAll('[data-sl-sync],[data-sl-back]').forEach(v=>v.disabled=false)}
+ }
+ function askUndo(id){
+  const row=data.runs.find(r=>r.id===id)
+  if(!row||!row.changed||row.restored||data.busy)return
+  rollbackId=id
+  confirmBox.innerHTML='<h3 id="slConfirmTitle">回滚第 '+id+' 次同步？</h3><p>'+fmt(row.started)+' · 新增 '+row.counts.added+' 部，片源更新 '+row.counts.sources+' 条。</p><p>只撤回这一批片单和片源变更。不会删除 NAS 媒体、收藏或观看记录。与后续修改冲突时会停止回滚。下次同步仍可能重新收录。</p><div><button data-sl-cancel autofocus>取消</button><button data-sl-undo>确认回滚</button></div>'
+  confirmBox.showModal()
+ }
+ confirmBox.onclick=e=>{
+  if(e.target.closest('[data-sl-cancel]'))confirmBox.close()
+  if(e.target.closest('[data-sl-undo]')){confirmBox.close();submitLog(rollbackId)}
+ }
+ box.addEventListener('close',()=>{clearTimeout(timer);seq++;if(location.hash==='#/updates')history.replaceState(history.state,'',location.pathname+location.search)})
+ box.onclick=e=>{
+  const b=e.target.closest('button')
+  if(!b)return
+  const v=b.dataset
+  if('slClose' in v)box.close()
+  else if('slRetry' in v)loadLog()
+  else if('slSync' in v)submitLog(0)
+  else if(v.slBack)askUndo(+v.slBack)
+  else if(v.slDetail)show(+v.slDetail)
+  else if(v.slPg)loadLog({page:+v.slPg})
+  else if(v.slTab)loadLog({group:v.slTab,page:1})
+  else if(v.slRun){
+   const r=data.runs.find(t=>t.id===+v.slRun)
+   const group=r?(Object.keys(labels).find(k=>r.counts[k])||'added'):'added'
+   loadLog({run:+v.slRun,group,page:1})
+  }
+ }
+ entry.onclick=()=>openLog()
+
+ window.addEventListener('hashchange',()=>{if(location.hash==='#/updates'&&!box.open)openLog()})
+ document.addEventListener('click',e=>{if(e.target.closest('[data-sl-mine]'))openLog()})
+ try{const tab=sessionStorage.getItem('shelf.returnToLog')||(location.hash==='#/updates'?'added':'');if(tab){sessionStorage.removeItem('shelf.returnToLog');setTimeout(()=>openLog(tab),0)}}catch{}
+}
+mountHistory()
 
  return {paint,match,profile,browse,startPages,catalogPage,can:()=>!!state,inventory:()=>state?.inventory,season,plan,batch}
 }

@@ -233,7 +233,10 @@ function createActivity(){
 const heroDay=()=>Math.floor((Date.now()+8*3600000)/86400000)
 const banners={...Object.fromEntries(Object.entries(D.hero||{}).map(([k,v])=>[k,[v,0]])),...D.spotlight}
 // Starter and freshly imported catalogs can provide posters only.
-for(const x of items)if(!banners[x.id]&&x.poster)banners[x.id]=[x.poster,0]
+for(const x of items)if(x.poster){
+ if(!banners[x.id])banners[x.id]=[x.poster,0]
+ if(x.kdocsAdded)banners[x.id][1]=x.kdocsAdded
+}
 const available=items.filter(x=>!masked(x)&&x.lvl<2&&!x.g.includes('Hentai')&&x.poster&&/^[a-f0-9]{24}$/.test(banners[x.id]?.[0])&&!['CANCELLED','NOT_YET_RELEASED'].includes(x.st))
 const bannerKey=x=>x.seriesKey||x.ids[3]?.match(/^(?:movie|tv)\/\d+/)?.[0]||'bgm/'+x.id
 const heroPalette=['#14283a','#232747','#303048','#312536','#153339','#202f45']

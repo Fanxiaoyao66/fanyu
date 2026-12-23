@@ -21,7 +21,12 @@ def status():
 
 def private(idx, sel, sources, raw):
     a = overlay()
-    urls = {ref(e["quark"]): e["quark"] for e in raw if share(e["quark"])}
+    urls = {
+        ref(u): u
+        for e in raw
+        for u in (e["quark"], *e.get("kdocs_alternates", []))
+        if share(u)
+    }
     state = read(PR / "personal.json")
     for links in state.get("extraSources", {}).values():
         for u in links:

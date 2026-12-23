@@ -6,7 +6,7 @@ Fanyu is a self-hosted anime library with a Chinese interface. Search by year ra
 
 Fanyu includes **2,399 anime titles** (counting seasons separately) and **2,404 Quark Drive share links**. Connect Jellyfin and Quark Drive and [enable on-demand downloads](SETUP.md#下载与存储) to **download directly to your NAS** from a title's detail page. Choose a single episode or fill in missing episodes in one click.
 
-The title list and share links come from this [community collection on WPS Docs](https://www.kdocs.cn/l/cnOBXUamMBJJ). Episode availability depends on the original shares.
+**Docker can update the catalog every week** from this [community collection on WPS Docs](https://www.kdocs.cn/l/cnOBXUamMBJJ). Open [同步记录](assets/screenshots/updates.png) to browse new titles by week or inspect individual runs, source changes and titles that need review. History persists in the `/data` volume. Syncing the catalog does not download video files. Episode availability depends on the original shares.
 
 [![Fanyu home and library](assets/screenshots/home.jpg)](assets/screenshots/home.jpg)
 
@@ -24,6 +24,7 @@ You can also import [compose.nas.yaml](https://raw.githubusercontent.com/Fanxiao
 1. Open [localhost:8789](http://localhost:8789) or use your NAS's private IP. Enter the single-use setup code printed in the container log and create a password of at least 12 characters. All signed-in devices share one household library and administrative privileges.
 2. Open the gear menu to configure Jellyfin, Quark Drive and a TMDB v3 API key. These are optional. Check that the media mount points to the same files as Jellyfin before enabling downloads.
 3. Use **后台任务** to refresh metadata, generate recommendations or enable read-only source scans. The first full refresh downloads BGE and metadata snapshots and may take several hours. Scanning and downloading are off by default.
+4. Under **后台任务 → 金山文档 · 动漫库**, enable **每周自动同步** and save to sync once now and every Monday at 03:30 (UTC+8). This is off by default. Use **立即同步** for a one-time update. See the [sync and rollback guide](SETUP.md#金山文档每周同步).
 
 Keep `/data` private. Integration credentials are stored locally in plaintext. Use an HTTPS reverse proxy for remote access, preserve the browser's Host and Origin and set `FANYU_HOSTS` to your domain name. Avoid forwarding the HTTP port to the internet.
 

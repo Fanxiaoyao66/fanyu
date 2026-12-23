@@ -70,6 +70,9 @@
   <p>默认关闭。启用后只处理你提交的任务及其后续追更或等源补齐。只保存你有权使用的资源。</p></article>
  </section>
  <section id="tasks" hidden>
+  <article class="panel"><div class="head"><i class="service tm" data-symbol="clock"></i><div><h3>金山文档 · 动漫库</h3><p>读取公开片单，增补动漫和备用片源。不会下载视频。</p></div></div>
+  <label class="switch"><span><strong>每周自动同步</strong><small>首次开启后同步一次，此后每周一 03:30（UTC+8）更新。错过时开机补跑。</small></span><input id="kdocs" type="checkbox"></label>
+  <div class="actions"><button class="outline" data-job="kdocs">立即同步</button><a href="/#/updates">查看同步记录和每周新增</a><small id="kdocsNote"></small></div></article>
   <article class="panel"><div class="head"><i class="service tm" data-symbol="spark"></i><div><h3>作品资料与 AI 标签</h3><p id="modelNote"></p></div></div>
   <label class="switch"><span><strong>每天自动刷新</strong><small>首次会获取模型与多平台数据库，需要数 GB 空间，可能持续数小时。</small></span><input id="refresh" type="checkbox"></label>
   <div class="actions"><button class="outline" data-job="refresh">立即更新</button><small id="refreshNote"></small></div></article>

@@ -575,6 +575,15 @@ class State(SourceWatches):
                 self.pending.set()
             return 200, {"ok": True}
         mgr = self.manager
+        if mgr and act in ("catalogHistory", "catalogRefresh", "catalogRollback"):
+            if act == "catalogHistory":
+                import kdocs_sync
+                return 200, kdocs_sync.history(req, mgr.config["kdocs"])
+            if act == "catalogRollback":
+                if req.get("confirm") is not True:
+                    raise Reject("请确认回滚")
+                return 200, mgr.jobs.launch("kdocs", kind="rollback", target=req.get("run"))
+            return 200, mgr.jobs.launch("kdocs")
         qauth = None
         if mgr and mgr.linked():
             if act in ("quarkOpen", "quarkPoll"):

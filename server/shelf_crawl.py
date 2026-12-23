@@ -108,7 +108,8 @@ def sources():
     raw = read(DATA / "anime_catalog_enriched.json")
     extra = read(PR / "personal.json").get("extraSources", {})
     seen = {}
-    for i, u in enumerate([v["quark"] for v in raw] + [u for a in extra.values() for u in a]):
+    entries = [u for v in raw for u in (v["quark"], *v.get("kdocs_alternates", []))]
+    for u in entries + [u for a in extra.values() for u in a]:
         if not share(u):
             try:
                 canonical(u)

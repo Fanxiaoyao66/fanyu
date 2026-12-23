@@ -1,6 +1,8 @@
 """Single writer for scheduled imports. The crawler only reads directory metadata."""
 
 import json, os, subprocess, threading, sys, time
+import kdocs_sync
+import shelf_history as history
 from pathlib import Path
 from settings import APP, DATA, PR, STORE
 from shelf_sync import write
@@ -10,7 +12,7 @@ META = DATA / "anime-meta"
 REPORT = PR / "maintenance.json"
 PICKS = PR / "picks.json"
 MODEL = META / "bge"
-TASKS = {"refresh": "更新元数据", "series": "识别系列", "recommend": "生成推荐"}
+TASKS = {"refresh": "更新元数据", "series": "识别系列", "recommend": "生成推荐", "kdocs": "同步金山文档"}
 
 
 def load(path):
@@ -30,6 +32,7 @@ class Maintenance:
         self.stage = ""
         self.results = load(REPORT)
         self.next_scan = 0
+        self.next_weekly = 0
 
     def start(self):
         threading.Thread(target=self.schedule, daemon=True).start()
@@ -82,7 +85,7 @@ class Maintenance:
     def picks(self):
         return {"ids": load(PICKS).get("ids", [])}
 
-    def launch(self, name):
+    def launch(self, name, *, kind="manual", target=None):
         with self.lock:
             if self.closed.is_set() or self.owner.restarting:
                 raise Reject("正在应用设置")
@@ -97,10 +100,33 @@ class Maintenance:
                 raise Reject("请先完成一次元数据更新")
             if name not in TASKS:
                 raise Reject("不支持此任务")
+            rid = kdocs_sync.start(kind, target) if name == "kdocs" else None
             self.running = name
             self.stage = TASKS[name]
-            threading.Thread(target=self.run, args=(name,), daemon=True).start()
+            if rid:
+                worker = threading.Thread(target=self.weekly, args=(rid, kind, target), daemon=True)
+            else:
+                worker = threading.Thread(target=self.run, args=(name,), daemon=True)
+            worker.start()
             return {"message": self.stage + "已启动"}
+
+    def weekly(self, rid, kind, target):
+        def phase(label):
+            self.stage = label
+
+        ok = False
+        message = "同步失败，请查看同步记录"
+        try:
+            message = kdocs_sync.execute(self.owner.state, rid, kind, target, phase)
+            ok = True
+        except Reject as exc:
+            message = str(exc)
+        finally:
+            with self.lock:
+                self.next_weekly = 0
+                self.running = self.stage = ""
+                self.results["kdocs"] = dict(time=history.now(), ok=ok, message=message)
+                write(REPORT, self.results)
 
     def run(self, name):
         commands = {
@@ -173,6 +199,12 @@ class Maintenance:
                         self.scan()
                     if self.running:
                         continue
+                    if c.get("kdocs") and history.now() >= self.next_weekly:
+                        with history.connect() as db:
+                            self.next_weekly = kdocs_sync.scheduled_at(db, history.now())
+                        if history.now() >= self.next_weekly:
+                            self.launch("kdocs", kind="weekly")
+                            continue
                     if c["recommend"] and due("recommend", 21600):
                         self.launch("recommend")
                     elif c["refresh"] and due("refresh", 86400):

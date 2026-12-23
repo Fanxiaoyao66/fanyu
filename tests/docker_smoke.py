@@ -43,6 +43,32 @@ def api(name, **kw):
 
 
 print("catalog", api("state")["titles"])
+assert api("state")["values"]["kdocs"] is False
+assert not req("/api/personal", {"action": "catalogHistory"}, c)["runs"]
+import shelf_history as history
+
+with history.connect() as db:
+    rid = history.begin(db, "manual")
+    history.finish(db, rid, "failed", "offline fixture")
+    week = db.execute("select week from runs where id=?", (rid,)).fetchone()[0]
+# Use the installed headless browser against a synthetic public table, offline.
+from playwright.sync_api import sync_playwright
+from kdocs_reader import SAMPLE
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(
+        executable_path="/usr/bin/chromium-headless-shell", args=["--disable-dev-shm-usage"]
+    )
+    page = browser.new_page()
+    page.set_content(
+        '<div class="otl-scroll-container"><div class="otl-main-editor">'
+        '<h1>A</h1><table><tr><td><a href="https://pan.quark.cn/s/TEST00000001">'
+        "Test title</a></td></tr></table></div></div>"
+    )
+    data = page.evaluate(SAMPLE)
+    assert data["rows"] == [["Test title", "https://pan.quark.cn/s/TEST00000001"]]
+    browser.close()
+print("Chromium and KDocs table reader passed")
 api("recommend")
 for i in range(45):
     d = api("state")
@@ -64,6 +90,9 @@ for i in range(45):
         pass
     time.sleep(0.5)
 assert d["hasTmdb"] and val not in str(d) and d["values"]["movieDir"] == "Films"
+saved = req("/api/personal", {"action": "catalogHistory", "week": week}, c)
+assert saved["runs"][0]["id"] == rid and saved["runs"][0]["message"] == "offline fixture"
+print("KDocs history survived the service restart")
 assert req("/api/personal", {"action": "status"}, c)["downloads"] == False
 req("/api/personal", {"action": "download", "id": "400602"}, c, 409)
 req("/api/settings", {"op": "save", "values": {"movieDir": "../etc"}}, c, 409)

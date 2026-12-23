@@ -161,6 +161,10 @@ def initialize():
             f.write(secrets.token_urlsafe(32) + "\n")
     if not (PR / "personal.json").exists():
         put(PR / "personal.json", packed(dict(manual={}, jobs={})))
+    if MANAGED:
+        from kdocs_catalog import initialize as initialize_history
+
+        initialize_history()
     catalog = DATA / "anime_catalog_enriched.json"
     if not catalog.exists():
         seed = Path(os.getenv("FANYU_CATALOG", APP.parent / "catalog/catalog_enriched.json"))

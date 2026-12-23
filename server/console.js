@@ -87,7 +87,7 @@ function paint(d){
  const inv=m.inventory, done=inv.states?.done||0
  $('resume').hidden=inv.reason!=='verify'||!m.scanning
  text('scanNote',m.scanning?('已检查 '+done+' / '+(inv.total||0)+' 个分享 · '+({rate:'限流，等待恢复',verify:'需要登录验证',idle:'等待下次巡检',busy:'下载优先，已让行',network:'网络重试中'}[inv.reason]||'巡检中')):'巡检未运行')
- for(const key of ['refresh','series','recommend']){
+ for(const key of ['kdocs','refresh','series','recommend']){
   const row=m.results[key]
   text(key+'Note',m.running===key?m.stage+'…':row?row.message+' · '+stamp(row.time):key==='recommend'&&m.picks?m.picks+' 部推荐':'')
  }
@@ -164,7 +164,7 @@ $('save').onclick=async()=>{
   throw Error('服务正在重启，请刷新查看状态')
  }catch(e){notify(e.message);savePending=false;$('save').disabled=false;text('save','保存设置');update()}
 }
-const tab=sessionStorage.getItem('fanyu.savedTab')
+const tab=sessionStorage.getItem('fanyu.savedTab')||(location.hash==='#tasks'?'tasks':'')
 sessionStorage.removeItem('fanyu.savedTab')
 if(['services','transfer','tasks'].includes(tab))document.querySelector('[data-tab="'+tab+'"]').click()
 start().catch(e=>notify(e.message))

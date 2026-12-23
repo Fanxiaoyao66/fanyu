@@ -37,6 +37,9 @@ def catalog():
         v = raw.get(key, {})
         if v.get("uid") and share(e["quark"]):
             sources[str(v["bangumi_id"])].append(e)
+            for link in e.get("kdocs_alternates", []):
+                if share(link):
+                    sources[str(v["bangumi_id"])].append(dict(e, quark=link))
     import shelf_index
 
     shelf_index.private(idx, sel, sources, rows)

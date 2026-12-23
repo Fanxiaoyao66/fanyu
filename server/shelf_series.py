@@ -332,7 +332,7 @@ def resolve(snapshots, owners, selected):
         owner = owners.get(code)
         q = selected.get(owner)
         if not q:
-            raw = next((e for e in catalog_rows if ref(e["quark"]) == code), {})
+            raw = source_rows.get(code, {})
             choices = byname[M.norm(raw.get("name", ""))]
             if len(choices) == 1:
                 owner = next(iter(choices))
@@ -522,20 +522,23 @@ def enrich(meta, prior):
 
 
 def run():
-    global catalog_rows
+    global source_rows
     lock = open(PR / "series-build.lock", "a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     refresh = open(META / "refresh.lock", "r")
     fcntl.flock(refresh, fcntl.LOCK_SH | fcntl.LOCK_NB)
     catalog_rows = S.catalog()
+    source_rows = {}
     urls = links()
     raw = load(DATA / "anime_metadata_v4.json")
     sel = S.read("selected.json")
     owners = {}
     for e in catalog_rows:
         z = raw["records"].get(publish.fingerprint(e), {})
-        if z.get("uid"):
-            owners[ref(e["quark"])] = str(z["bangumi_id"])
+        for u in (e["quark"], *e.get("kdocs_alternates", [])):
+            source_rows.setdefault(ref(u), e)
+            if z.get("uid"):
+                owners[ref(u)] = str(z["bangumi_id"])
     for k, rows in load(PR / "personal.json").get("extraSources", {}).items():
         for u in rows:
             owners.setdefault(ref(u), k)
