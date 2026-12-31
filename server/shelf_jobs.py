@@ -1,6 +1,6 @@
 from shelf_match import *
 from settings import quark_cmd, EMBEDDED
-import sys, subprocess, os
+import sys, subprocess, os, stat
 from download_guard import canonical_name, ensure_allowed, owned_seasons, requested_season
 from shelf_links import ref
 
@@ -199,16 +199,54 @@ def active(x, rows):
     )
 
 
+MOVIE_VIDEO = frozenset(
+    ".mkv .mp4 .avi .mov .m4v .ts .webm .m2ts .mts .mpg .mpeg .wmv .flv .vob .ogv .rmvb .iso".split()
+)
+
+
+def movie_check(folder):
+    """Check just the movie's publish directory. Never descend into extras or trash."""
+    unsafe = dict(status="unsafe", message="影片保存位置异常，请检查目录和符号链接。")
+    unwritable = dict(status="unwritable", message="无法读写影片目录，请检查挂载和权限。")
+    try:
+        if folder.parent != MOV or folder.name in ("", ".", "..") or MOV.is_symlink():
+            return unsafe
+        if not MOV.is_dir():
+            return unwritable
+        try:
+            mode = folder.lstat().st_mode
+        except FileNotFoundError:
+            writable = MOV
+        else:
+            if not stat.S_ISDIR(mode) or folder.resolve().parent != MOV.resolve():
+                return unsafe
+            writable = folder
+            with os.scandir(folder) as files:
+                for entry in files:
+                    if Path(entry.name).suffix.lower() not in MOVIE_VIDEO:
+                        continue
+                    try:
+                        meta = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISLNK(meta.st_mode):
+                        return unsafe
+                    if stat.S_ISREG(meta.st_mode) and meta.st_size > 0:
+                        return dict(
+                            status="video",
+                            message="请先核对本地影片，番屿不会覆盖已有视频。",
+                        )
+        if not os.access(writable, os.W_OK | os.X_OK):
+            return unwritable
+    except (OSError, RuntimeError):
+        return unwritable
+    return dict(status="ready", message="下载会保留已有的海报、简介和字幕。")
+
+
 def on_disk(name, season):
     if season is not None:
         return season in owned_seasons(TV, name)
-    path = MOV / name
-    return path.exists() and any(
-        p.is_file()
-        and p.suffix.lower() in (".mp4", ".mkv", ".avi", ".mov", ".m4v", ".ts")
-        and p.stat().st_size
-        for p in path.iterdir()
-    )
+    return movie_check(MOV / name)["status"] == "video"
 
 
 def args(k, x):

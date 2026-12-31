@@ -274,12 +274,7 @@ def account_url(fid):
 
 
 def movie_conflict(folder):
-    return (
-        folder.is_symlink()
-        or folder.resolve().parent != MOV.resolve()
-        or folder.exists()
-        and (not folder.is_dir() or any(not p.name.startswith(".fanyu-") for p in folder.iterdir()))
-    )
+    return movie_check(folder)["status"] != "ready"
 
 
 def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
@@ -289,11 +284,12 @@ def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
         # Movies also use exact file picks. A folder may hold multiple encodes or other films.
         if not film_choice or mode != "download":
             return "denied"
-        if l or on_disk(name, None):
-            return "owned"
         path = MOV / name
-        if movie_conflict(path):
-            return "conflict"
+        status = movie_check(path)["status"]
+        if l or status == "video":
+            return "owned"
+        if status != "ready":
+            return "unsafe_directory"
     pool, report = pool_for(x, **pref, film_choice=film_choice if movie else None)
     if version:
         if (movie and mode != "download") or (
@@ -429,7 +425,7 @@ def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
         try:
             for attempt, v in enumerate(pool[n]):
                 if not current(n, v):
-                    ok = True
+                    ok = not movie
                     break
                 adjust(m, n, v, old, attempt)
                 try:
@@ -442,7 +438,7 @@ def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
                     if dst:
                         with m.mutex:
                             published[n] = (dst, v)
-                    ok = bool(dst) or not current(n, v)
+                    ok = bool(dst) or (not movie and not current(n, v))
                     if ok:
                         break
                 except Exception as exc:
@@ -487,7 +483,7 @@ def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
                 chunk = [n for n in nums[i : i + 10] if current(n, pool[n][0])]
                 for n in nums[i : i + 10]:
                     if n not in chunk:
-                        m.finish(n, True)
+                        m.finish(n, not movie)
                 if not chunk:
                     continue
                 saved = save_batch([pool[n][0] for n in chunk])
@@ -497,6 +493,13 @@ def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
                     )
         for task in tasks:
             task.result()
+    if movie and not published:
+        # A concurrent library writer may have won while the transfer was in progress.
+        status = movie_check(path)["status"]
+        if status == "video":
+            return "movie_conflict"
+        if status != "ready":
+            return "unsafe_directory"
     if published:
         m.out("subtitles")
         try:

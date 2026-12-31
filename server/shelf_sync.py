@@ -23,6 +23,12 @@ def ts():
     return int(time.time())
 
 
+def matches_job(job, link, name, sn):
+    return hashlib.sha256(link.encode()).hexdigest() == job.get("linkhash") and hashlib.sha256(
+        json.dumps((name, sn)).encode()
+    ).hexdigest() == job.get("dest")
+
+
 class State(SourceWatches):
     def __init__(self, folder=PR):
         self.jf = Client()
@@ -391,6 +397,29 @@ class State(SourceWatches):
             raise Reject("片源预览已过期，请重新预览")
         return preview["versions"].get(str(ep), [])
 
+    def movie_checks(self, jobs):
+        """Fresh local hints for active previews and past conflicts. Never requeue a job."""
+        checks = {}
+        stages = ("conflict", "movie_conflict", "unsafe_directory", "owned")
+        keys = {k for k, j in jobs.items() if j["stage"] in stages}
+        keys.update(k for k, p in self.previews.items() if ts() - p["stamp"] < 2700)
+        for k in keys:
+            x = self.idx.get(k)
+            if not x or not x["movie"] or self.info["library"].get(k) or k in self.info["blocked"]:
+                continue
+            try:
+                link, name, sn, _, _ = layout(x, {})
+            except ValueError:
+                continue
+            # The old generic error also covered a changed share or destination.
+            # Classify only the response copy. The original record stays untouched.
+            if jobs.get(k, {}).get("stage") == "conflict" and not matches_job(
+                self.current["jobs"][k], link, name, sn
+            ):
+                jobs[k]["stage"] = "source_changed"
+            checks[k] = movie_check(MOV / name)
+        return checks
+
     def enqueue(self, k, mode, req, automatic=False, source_retry=False):
         if k not in self.idx:
             raise Reject("该作品没有匹配的资源")
@@ -447,6 +476,10 @@ class State(SourceWatches):
         if not busy and sum(v["stage"] in ("queued", "running") for v in jobs.values()) >= 15:
             raise Reject("队列已有 15 项，请稍后再试")
         link, name, sn, off, path = layout(x, l)
+        if sn is None:
+            check = movie_check(MOV / name)
+            if check["status"] != "ready":
+                raise Reject(check["message"])
         if mode == "episode" and ep + off in disk(path, sn):
             raise Reject("本集已写入 NAS，等待 Jellyfin 索引")
         dest = hashlib.sha256(json.dumps((name, sn)).encode()).hexdigest()
@@ -521,11 +554,8 @@ class State(SourceWatches):
             if job["mode"] == "download" and k in self.info["following"]:
                 return "following"
         link, name, sn, _, _ = layout(x, l)
-        if (
-            hashlib.sha256(link.encode()).hexdigest() != job["linkhash"]
-            or hashlib.sha256(json.dumps((name, sn)).encode()).hexdigest() != job["dest"]
-        ):
-            return "conflict"
+        if not matches_job(job, link, name, sn):
+            return "source_changed"
         p = subprocess.run(
             self.cmd(k, x, job),
             stdin=subprocess.DEVNULL,
@@ -781,6 +811,7 @@ class State(SourceWatches):
                 "library": lib,
                 "manual": self.current["manual"].copy(),
                 "jobs": jobs,
+                "movieChecks": self.movie_checks(jobs),
                 "cron": cron,
                 "backups": self.source_rows(),
                 "waiting": self.waiting_rows(),
