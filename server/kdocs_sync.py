@@ -197,14 +197,20 @@ def execute(state, rid, kind, target, stage):
         details = enrich([row["al_id"] for row in new[len(old) :]])
         phase("build")
         failure = "更新目录失败，请检查可用空间和数据目录权限"
-        payload = catalog.prepare(old, new, meta, page, details) if old != new else None
-        if kind != "rollback":
-            items, delta = h.make_diff(old, new, meta, visible, changes["review"], unavailable)
-        summary["after"] = len(new)
-        with h.connect() as db:
-            h.save_run(db, rid, items, delta, summary, data)
-        if payload:
-            with state.scanlock, state.mutex:
+        # Keep the manual overlay current through publication. prepare also assigns
+        # identifiers used by make_diff and must run before recording the weekly history.
+        with state.scanlock, state.mutex:
+            payload = (
+                catalog.prepare(old, new, meta, catalog.load_page(), details)
+                if old != new
+                else None
+            )
+            if kind != "rollback":
+                items, delta = h.make_diff(old, new, meta, visible, changes["review"], unavailable)
+            summary["after"] = len(new)
+            with h.connect() as db:
+                h.save_run(db, rid, items, delta, summary, data)
+            if payload:
                 if kind == "rollback":
                     if h.blocked():
                         raise Reject("有下载任务，已停止回滚")
@@ -216,9 +222,9 @@ def execute(state, rid, kind, target, stage):
                 state.previews.clear()
                 state.stamp = 0
                 state.pending.set()
-        else:
-            with h.connect() as db:
-                h.finish(db, rid)
+            else:
+                with h.connect() as db:
+                    h.finish(db, rid)
         if kind == "rollback":
             return "已撤回本批次的片单和片源更新"
         return f"新增 {len(items['added'])} 部，片源更新 {len(items['sources'])} 条，待核对 {len(items['review'])} 组"

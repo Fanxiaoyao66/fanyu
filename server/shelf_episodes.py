@@ -42,6 +42,10 @@ def layout(x, l):
     if sn is None:
         return link, name, None, 0, None
     actual = l.get("folder", "")
+    if x.get("manualConfirmed") and (
+        (actual and actual != name) or l.get("season", sn) != sn or l.get("offset", 0) != 0
+    ):
+        raise ValueError("人工确认的目标目录或季集编号与媒体库不符")
     if (
         actual
         and actual not in (".", "..")
@@ -61,7 +65,9 @@ def layout(x, l):
     if root.is_symlink() or p.is_symlink() or p.resolve().parent.parent != TV.resolve():
         raise ValueError("不支持该媒体目录")
     offset = int(l.get("offset", 0))
-    if sn == 0:
+    if x.get("manualConfirmed"):
+        offset = 0
+    elif sn == 0:
         offset = x["first"] - 1
         if l.get("offset", offset) != offset:
             raise ValueError("特别篇集号与媒体库冲突")
@@ -75,6 +81,8 @@ def missing(x, l):
         return []
     total = int(l.get("planned") or x.get("ep") or 0)
     have = {v[0] for v in l.get("episodes", [])} | set(l.get("disk", []))
+    if x.get("manualConfirmed"):
+        return sorted(set(x["manualEpisodes"]) - have)
     end = total if x["st"] == "FINISHED" else max(have, default=0)
     return sorted(set(range(1, min(end, 3000) + 1)) - have)
 
@@ -86,13 +94,16 @@ def enrich(idx, view):
         x = idx[k]
         try:
             _, _, sn, off, p = layout(x, l)
-            physical = {
-                n - off
-                for n in disk(p, sn)
-                if n > off
-                and (sn != 0 or n == off + 1)
-                and (not l.get("planned") or n - off <= l["planned"])
-            }
+            if x.get("manualConfirmed"):
+                physical = set(disk(p, sn)).intersection(x["manualEpisodes"])
+            else:
+                physical = {
+                    n - off
+                    for n in disk(p, sn)
+                    if n > off
+                    and (sn != 0 or n == off + 1)
+                    and (not l.get("planned") or n - off <= l["planned"])
+                }
             if p.exists() and physical:
                 l["disk"] = sorted(physical)
             if not p.is_dir() and l.get("episodes"):
@@ -149,7 +160,8 @@ def candidates(x, probe, quality="auto", group="", pin="", extra=False):
     units = []
     for kind in ("video", "archive"):
         subset = [
-            dict(f, files=[v for v in f["files"] if v.get("kind") == kind]) for f in probe["folders"]
+            dict(f, files=[v for v in f["files"] if v.get("kind") == kind])
+            for f in probe["folders"]
         ]
         part, _ = inventory_units(dict(probe, folders=subset))
         units.extend(part)
@@ -185,7 +197,9 @@ def candidates(x, probe, quality="auto", group="", pin="", extra=False):
         nums = {n for n, _ in keep}
         offset = 0
         possible = [
-            a for a in offsets0 if a and min(nums) > a and (not expected or max(nums) <= a + expected)
+            a
+            for a in offsets0
+            if a and min(nums) > a and (not expected or max(nums) <= a + expected)
         ]
         if possible and (
             min(nums) > expected or not expected or x["first"] > 1 and min(nums) == x["first"]
@@ -198,8 +212,12 @@ def candidates(x, probe, quality="auto", group="", pin="", extra=False):
             if extra and not single and not offset:
                 # A release often indicates S02 in the file or the root folder only.
                 explicit = season_hints(path.split("/")[-1]) or season_hints(path.split("/")[0])
-                single = explicit == {sn} and all(not season_hints(v["name"]) - {sn} for _, v in keep)
-            exactrange = offset and expected and nums == set(range(offset + 1, offset + expected + 1))
+                single = explicit == {sn} and all(
+                    not season_hints(v["name"]) - {sn} for _, v in keep
+                )
+            exactrange = (
+                offset and expected and nums == set(range(offset + 1, offset + expected + 1))
+            )
             if not single and not exactrange:
                 continue
             if (
@@ -231,7 +249,9 @@ def candidates(x, probe, quality="auto", group="", pin="", extra=False):
                 continue
             blob = path.split("/")[-1] + " " + v["name"]
             rank = (
-                score(blob, quality, group) + (28 if release == pin else 0) + (3 if not offset else 0)
+                score(blob, quality, group)
+                + (28 if release == pin else 0)
+                + (3 if not offset else 0)
             )
             valid.append(
                 dict(
@@ -270,7 +290,8 @@ def matches_title(x, path, filename):
     )
     src = norm(path + "/" + leaf)
     return any(
-        (len(a) >= 3 if re.search(r"[\u3040-\u9fff]", a) else len(a) >= 5) and a in src for a in names
+        (len(a) >= 3 if re.search(r"[\u3040-\u9fff]", a) else len(a) >= 5) and a in src
+        for a in names
     )
 
 
@@ -285,10 +306,14 @@ def wanted(x, l, available, kind="download", specific=()):
         goal = set(missing(x, l))
     elif kind == "episode":
         goal = set(specific)
+    elif x.get("manualConfirmed"):
+        goal = set(x["manualEpisodes"])
     elif x["st"] == "FINISHED" and x.get("ep"):
         goal = set(range(1, x["ep"] + 1))
     else:
         goal = set(available)
     _, _, sn, off, p = layout(x, l)
     local = {n - off for n in disk(p, sn)} | {v[0] for v in l.get("episodes", [])}
+    if x.get("manualConfirmed"):
+        goal.intersection_update(x["manualEpisodes"])
     return sorted(goal - local)

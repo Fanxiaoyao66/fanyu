@@ -295,7 +295,12 @@ class State(SourceWatches):
                             have = sorted(
                                 n - off
                                 for n in disk(p, sn)
-                                if n > off and (sn != 0 or n == off + 1)
+                                if n > off
+                                and (
+                                    n - off in x["manualEpisodes"]
+                                    if x.get("manualConfirmed")
+                                    else sn != 0 or n == off + 1
+                                )
                             )
                             if have:
                                 l = dict(
@@ -373,11 +378,13 @@ class State(SourceWatches):
             raise Reject(self.info["blocked"][k])
         x = self.idx[k]
         l = self.info["library"].get(k, {})
-        if x.get("verifiedExtra") and (
+        if (x.get("verifiedExtra") or x.get("manualConfirmed")) and (
             automatic or source_retry or req.get("seriesOnly") or req.get("auto")
         ):
             raise Reject("附属作品请单独选择下载")
         ep = req.get("ep", 0) if mode == "episode" else 0
+        if x.get("manualConfirmed") and mode == "episode" and ep not in x["manualEpisodes"]:
+            raise Reject("该集未手动确认")
         if x["movie"] and (l or mode != "download"):
             raise Reject("已在库中或类型不符")
         if mode == "repair" and not l.get("missing"):
@@ -508,7 +515,7 @@ class State(SourceWatches):
             with self.scanlock:
                 x = self.idx[k]
                 if x["movie"]:
-                    if x.get("verifiedExtra"):
+                    if x.get("verifiedExtra") or x.get("manualConfirmed"):
                         _, name, _ = target(x)
                         folder = MOV / name
                         if folder.is_symlink() or folder.resolve().parent != MOV.resolve():
@@ -595,6 +602,10 @@ class State(SourceWatches):
         act = req.get("action")
         if self.restarting:
             raise Reject("设置正在应用")
+        if act in ("manualReview", "manualConfirm", "manualList", "manualUndo"):
+            import shelf_manual
+
+            return 200, shelf_manual.action(self, req)
         if act == "playbackChanged":
             if ts() - self.lastAttempt > 4:
                 self.pending.set()

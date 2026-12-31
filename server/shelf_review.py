@@ -4,6 +4,7 @@ Only the category, counts and fixed explanations enter the public catalog. A gro
 stays open if even one unexplained file remains. This module never queues a job.
 """
 
+import hashlib
 import re
 import unicodedata
 
@@ -146,6 +147,20 @@ def hydrate(selected, bg):
 def note(pending, owner, sn, code, path, typ, files):
     key = (owner, sn, LABEL[typ] + (" " if typ == "OVA" else "") + "待核对")
     pending[key].append((code, path, typ, files))
+    return key
+
+
+def identity(pending, code, snapshot, kind, fmt):
+    """No owner means display only. Keep each share's provenance, even without episode numbers."""
+    key = ("", 0, "身份待核对")
+    rows = pending.setdefault(key, [])
+    for path, entries in snapshot.get("folders", {}).items():
+        parts = {}
+        for name, size in entries:
+            if size and size > 0 and kind(name):
+                parts.setdefault(fmt(path + " " + name), []).append((name, size))
+        for typ, files in parts.items():
+            rows.append((code, path, typ, files))
     return key
 
 
@@ -392,9 +407,14 @@ def refine(
 ):
     # A film match in a mixed folder does not resolve its neighbouring files.
     review.update(k for k in pending if k[2] != "季度待核对")
-    cleaned = {k: list(clean_units(pending.get(k, []), epnum)) for k in sorted(review)}
     partial = {
         k for k in review if any(snapshots[c].get("partial") for c, *_ in pending.get(k, []))
+    }
+    cleaned = {
+        k: pending.get(k, [])
+        if k in partial or not k[0]
+        else list(clean_units(pending.get(k, []), epnum))
+        for k in sorted(review)
     }
     releases.attach(
         {k: rows for k, rows in cleaned.items() if rows and k not in partial and k[2] not in NOTE},
@@ -409,6 +429,94 @@ def refine(
         S,
     )
     return cleaned, partial
+
+
+def case_id(key):
+    owner, sn, reason = key
+    raw = f"review-v1\0{owner}\0{int(sn or 0)}\0{reason}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:24]
+
+
+def _candidates(options, detail, kinds, sn):
+    """Suggestions and related subjects are choices only, never verified bindings."""
+    hints = {p["aid"]: p for p in detail.get("suggestions", []) if p.get("aid")}
+    order = {a: i for i, a in enumerate(hints)}
+    choices = []
+    for c in options:
+        aid = c["aid"]
+        title = ai.public_title(c.get("title"))
+        if not title or not aid or c.get("ambiguous"):
+            continue
+        route = c.get("route") or ""
+        if not re.fullmatch(
+            r"(?:movie/[1-9]\d*|tv/[1-9]\d*(?:/season/\d+(?:/episode/\d+)?)?)", route
+        ):
+            route = ""
+        typ = c["typ"]
+        if route.startswith("movie/"):
+            typ = "MOVIE"
+        elif typ == "TV_SHORT" and "TV" not in kinds:
+            typ = "SPECIAL"
+        elif typ in ai.TV:
+            typ = "TV"
+        hint = hints.get(aid, {})
+        if not hint:
+            if typ == "TV" and ("TV" not in kinds or sn and c.get("season") != sn):
+                continue
+            if typ != "TV" and kinds == {"TV"}:
+                continue
+        bg = int(c.get("bg") or 0)
+        ident = bg or extras.LOCAL_BASE + aid
+        item = dict(
+            id=str(ident),
+            title=title,
+            type=typ,
+            year=c.get("year") or 0,
+            episodes=c.get("episodes") or 0,
+            al=aid,
+            mal=c.get("mal") or c.get("relatedMal"),
+            route=route,
+            basis=hint.get("basis")
+            or ("原作品" if c.get("own") else "同系列" if c.get("direct") else "关联作品"),
+            level=hint.get("level", "related"),
+        )
+        if 0 < bg < extras.LOCAL_BASE:
+            item["bg"] = bg
+        priority = (order.get(aid, 4), typ not in kinds, not c.get("direct"), not route, aid)
+        choices.append((priority, item))
+    return [item for _, item in sorted(choices, key=lambda row: row[0])[:40]]
+
+
+def _evidence(key, detail, rows, partial, proofs, options, epnum):
+    owner, sn, reason = key
+    kinds = set()
+    files = {}
+    for code, path, typ, group in rows:
+        for name, size in group:
+            fp = extras.fp(path, name, size)
+            if (code, fp) in proofs:
+                continue
+            kind = next(iter(ai.file_kinds([(code, path, typ, [(name, size)])])))
+            kinds.add(kind)
+            item = dict(code=code, fp=fp, path=path, name=name, size=size)
+            if kind != "MOVIE" and extras.VIDEO.search(name) and not re.search(r"\d+\.\d+", name):
+                m = extras.S00.search(name)
+                n = int(m[1]) if m else ai.marked_no(name) or epnum(name)
+                if isinstance(n, int) and 0 < n < 10000:
+                    item["episode"] = n
+            files[code, fp] = item
+    fallback = next((t for t, v in LABEL.items() if v == detail.get("category")), "TV")
+    return dict(
+        owner=str(owner),
+        season=int(sn or 0),
+        reason=reason,
+        partial=partial,
+        type=next(iter(kinds)) if len(kinds) == 1 else fallback,
+        files=list(files.values()),
+        candidates=_candidates(options, detail, kinds, sn)
+        if files and owner and not partial
+        else [],
+    )
 
 
 def finish(review, cleaned, partial, found, selected, meta, M, infos, al, epnum, options=None):
@@ -443,12 +551,28 @@ def finish(review, cleaned, partial, found, selected, meta, M, infos, al, epnum,
             continue
         remaining.append(key)
         details.append(explain(key, rest, key in partial))
-        if rest and key not in partial:
+        if rest and key not in partial and owner:
             groups[key] = rest
     if options is not None:
-        totals.update(ai.assist(remaining, details, groups, options, M.norm, works))
+        unresolved = {}
+        totals.update(
+            ai.assist(remaining, details, groups, options, M.norm, works, unresolved=unresolved)
+        )
+        groups = unresolved
         totals["matched"] += totals["aiResolved"]
-    return remaining, dict(reviewStats=totals, reviewDetails=details)
+    evidence = {
+        case_id(key): _evidence(
+            key,
+            detail,
+            cleaned.get(key, []) if key in partial or not key[0] else groups.get(key, []),
+            key in partial,
+            proofs,
+            (options or {}).get(key[0], []),
+            epnum,
+        )
+        for key, detail in zip(remaining, details)
+    }
+    return remaining, dict(reviewStats=totals, reviewDetails=details, reviewEvidence=evidence)
 
 
 def public(a):
@@ -459,6 +583,7 @@ def public(a):
         rows.append(
             dict(
                 id=int(key) if key.isdigit() else 0,
+                caseId=case_id((key, sn, reason)),
                 season=sn,
                 reason=extra.get("cause", reason),
                 category=extra.get("category", ""),

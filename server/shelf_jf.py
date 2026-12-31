@@ -79,7 +79,7 @@ class Client:
                         ParentId=v["Id"],
                         Recursive="true",
                         IncludeItemTypes=kind,
-                        Fields="SeriesId"
+                        Fields="SeriesId,Path"
                         if kind == "Episode"
                         else "ProviderIds,OriginalTitle,Path",
                         EnableImages="false",

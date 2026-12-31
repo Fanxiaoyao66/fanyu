@@ -37,6 +37,8 @@ class SourceWatches:
         if k not in self.idx:
             raise Reject("未找到对应的作品")
         x = self.idx[k]
+        if x.get("manualConfirmed"):
+            raise Reject("人工确认的作品仅使用所选文件")
         if x.get("verifiedExtra") and act in ("sourceAdd", "waitStart", "waitResume", "waitAuto"):
             raise Reject("附属作品仅使用已核对的单片片源")
         if act in ("sourceAdd", "sourceDrop"):
@@ -52,7 +54,8 @@ class SourceWatches:
                 except ValueError as exc:
                     raise Reject(str(exc))
                 if any(
-                    ident(url) == ident(link) for link in rows + [v["quark"] for v in x["candidates"]]
+                    ident(url) == ident(link)
+                    for link in rows + [v["quark"] for v in x["candidates"]]
                 ):
                     raise Reject("该分享已在片源列表中")
                 if len(rows) >= 6:
@@ -124,7 +127,7 @@ class SourceWatches:
         self.pending.set()
 
     def arm(self, k, eps, tried, pref, auto=True):
-        if not eps:
+        if not eps or self.idx.get(k, {}).get("manualConfirmed"):
             return
         waits = self.current.setdefault("waiting", {})
         w = waits.setdefault(
@@ -137,7 +140,8 @@ class SourceWatches:
             w["status"] = "need_new" if w["tried"] else "waiting"
 
     def after_source_job(self, k, j, v):
-        if j.get("seriesOnly") or self.idx.get(k, {}).get("verifiedExtra"):
+        x = self.idx.get(k, {})
+        if j.get("seriesOnly") or x.get("verifiedExtra") or x.get("manualConfirmed"):
             return
         w = self.current.get("waiting", {}).get(k)
         if j.get("sourceRetry") and not w:
@@ -157,7 +161,11 @@ class SourceWatches:
             return
         waits = self.current.get("waiting", {})
         for k, w in sorted(list(waits.items()), key=lambda item: item[1]["next"]):
-            if k not in self.idx or self.idx[k].get("verifiedExtra"):
+            if (
+                k not in self.idx
+                or self.idx[k].get("verifiedExtra")
+                or self.idx[k].get("manualConfirmed")
+            ):
                 continue
             l = self.info["library"].get(k, {})
             have = {e[0] for e in l.get("episodes", [])} | set(l.get("disk", []))
@@ -184,6 +192,8 @@ class SourceWatches:
             w.update(next=now() + INTERVAL, status="checking")
 
     def checked(self, k, w, p):
+        if self.idx.get(k, {}).get("manualConfirmed"):
+            return
         if self.current.get("waiting", {}).get(k) is not w or w["paused"]:
             return
         w.update(last=now(), next=now() + INTERVAL)
@@ -201,7 +211,12 @@ class SourceWatches:
         w["status"] = "ready" if ready else "need_new" if w["tried"] else "waiting"
         if not ready or not w["auto"]:
             return
-        if self.error or k not in self.idx or k in self.info["blocked"] or k in self.info["following"]:
+        if (
+            self.error
+            or k not in self.idx
+            or k in self.info["blocked"]
+            or k in self.info["following"]
+        ):
             w["status"] = "blocked"
             return
         if self.current["jobs"].get(k, {}).get("stage") in ("queued", "running"):
@@ -235,7 +250,9 @@ class SourceWatches:
         def load():
             try:
                 p = subprocess.run(
-                    self.cmd(k, self.idx[k], dict(**pref, mode="preview", run=secrets.token_hex(8))),
+                    self.cmd(
+                        k, self.idx[k], dict(**pref, mode="preview", run=secrets.token_hex(8))
+                    ),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     text=True,

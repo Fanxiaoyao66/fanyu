@@ -89,7 +89,12 @@ def capture(records, j):
         and e["node"].get("id")
     }
     records[j["id"]] = dict(
-        typ=j["format"], names=names, links=parents, year=d["year"], episodes=j.get("episodes")
+        mal=j.get("idMal"),
+        typ=j["format"],
+        names=names,
+        links=parents,
+        year=d["year"],
+        episodes=j.get("episodes"),
     )
 
 
@@ -181,6 +186,9 @@ def context(review, pending, selected, bg, al, infos, pools, graph, records):
             candidates.append(
                 dict(
                     aid=cid,
+                    bg=subject.get("bg") or (int(o) if cid == aid and o.isdigit() else None),
+                    relatedMal=f.get("mal") or x.get("mal") or info.get("idMal"),
+                    ambiguous=len(b) > 1 and cid != aid,
                     title=title,
                     names=names,
                     typ=typ,
@@ -472,6 +480,7 @@ def rank(job, emb, norm):
         )
         suggestions.append(
             dict(
+                aid=c["aid"],
                 title=c["title"],
                 year=c["year"],
                 type=LABEL[c["typ"]],
@@ -607,7 +616,7 @@ def duplicate(job, rows, existing, emb, norm):
     return matches == 1
 
 
-def assist(remaining, details, groups, options, norm, works, embed=vectors):
+def assist(remaining, details, groups, options, norm, works, embed=vectors, *, unresolved=None):
     jobs = {}
     texts = set()
     for key, rows in groups.items():
@@ -659,6 +668,8 @@ def assist(remaining, details, groups, options, norm, works, embed=vectors):
             if not parts:
                 resolved.add(key)
                 continue
+        if unresolved is not None:
+            unresolved[key] = [row for job, part in parts for row in part]
         suggestions = []
         note = ""
         for job, part in parts:

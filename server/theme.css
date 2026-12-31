@@ -415,6 +415,96 @@ button.markBtn:hover{border-color:var(--accent)}
 #discPages button{border:1px solid var(--line);color:var(--fg);padding:8px 14px}
 #discPages button:disabled{opacity:.45;cursor:default}
 /* Unconfirmed associations have separate, read-only controls. */
+/* Keep private, per-file decisions inside the authenticated review dialog. */
+.reviewCheck,.reviewLine .reviewCheck{font-size:13px;font-weight:600;background:var(--tint);color:var(--main);border-radius:9px;padding:9px 14px;line-height:1.45}
+.reviewGroup .reviewCheck{margin:10px 0 2px}
+.reviewLine{display:flex;align-items:center;gap:15px;border-top:1px solid var(--line)}
+.reviewLine .newRow{flex:1;min-width:0;border-top:none}
+.reviewLine .newRow>span{flex:1}
+.reviewCheck:hover{box-shadow:inset 0 0 0 1px var(--main)}
+.discover .discTabs [data-confirmed]{margin-left:auto;color:var(--main)}
+#reviewEditor{width:min(760px,94vw);border-radius:18px}
+#reviewEditor button{font-weight:600;font-size:13px;border-radius:9px;padding:8px 12px;background:var(--subtle)}
+#reviewEditor button:disabled{opacity:.5;cursor:not-allowed}
+#reviewEditor button:enabled:hover{color:var(--main)}
+#reviewEditor .mrFrame{display:flex;flex-direction:column;max-height:min(90dvh,960px);line-height:1.55;font-size:14px;overflow-wrap:anywhere}
+#reviewEditor p{margin:5px 0;font-size:13px;color:var(--dim)}
+#reviewEditor small{display:block;color:var(--dim);font-size:12px}
+#reviewEditor .mrWarn,#mrError,#reviewEditor [data-mr="undo"]{color:var(--warn)}
+.mrHead,#mrFoot,.mrSubhead,.mrTools,.mrRecordActions,#mrPages{display:flex;gap:10px;align-items:center}
+.mrHead,#mrFoot,.mrSubhead{justify-content:space-between}
+.mrHead,#mrFoot{padding:16px 24px;flex:none}
+.mrHead{border-bottom:1px solid var(--line)}
+#reviewEditor .mrHead button{padding:8px}
+.mrHead h2{font-weight:700;font-size:20px;margin:0;letter-spacing:-.02em}
+#mrMain{overflow-y:auto;overscroll-behavior:contain;padding:20px 24px;min-height:0;scrollbar-width:thin}
+.mrIntro{margin-bottom:16px}
+.mrIntro strong{font-size:16px}
+#reviewEditor .mrEmpty{text-align:center;padding:36px 10px;color:var(--dim)}
+.mrFields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px;margin-top:12px}
+.mrFields:has(#mrSeasonField[hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
+.mrWide{grid-column:1/-1}
+.mrField{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;font-size:13px;color:var(--dim)}
+#reviewEditor input:not([type=checkbox]),#reviewEditor select{color:var(--fg);background:var(--subtle);border:1px solid transparent;min-height:40px;border-radius:9px;padding:7px 10px;font-size:14px;width:100%}
+#reviewEditor select{padding-right:26px;text-overflow:ellipsis}
+#reviewEditor input:not([type=checkbox]):focus-visible,#reviewEditor select:focus-visible{outline:none;border-color:var(--accent)}
+#reviewEditor #mrBasis{margin:-3px 0 2px;color:var(--main)}
+.mrSubhead{margin-top:21px;border-top:1px solid var(--line);padding-top:17px}
+.mrSubhead small{flex:none}
+.mrTools{margin-top:12px}
+.mrTools input[type=search]{flex:1}
+.mrTools label,.mrFile>label{display:flex;gap:9px;align-items:center;cursor:pointer;min-width:0}
+.mrTools label{white-space:nowrap;font-size:13px}
+#reviewEditor input[type=checkbox]{flex:none;margin:0;accent-color:var(--main);width:17px;height:17px}
+#reviewEditor .mrTools2{gap:6px;flex-wrap:wrap}
+#reviewEditor .mrTools2 button{background:none;color:var(--main);padding:5px 8px}
+#reviewEditor .mrTools2 button:enabled:hover{background:var(--tint)}
+#reviewEditor #mrClear{margin-left:auto;color:var(--dim)}
+#mrFiles{margin-top:12px;scroll-margin-top:8px}
+.mrFolder{font-weight:650;font-size:13px;padding:9px 12px;border-radius:9px;background:var(--subtle);margin-top:10px}
+.mrFile{display:flex;align-items:center;gap:14px;padding:11px 6px}
+.mrFile+.mrFile{border-top:1px solid var(--line)}
+.mrFile>label:first-child{flex:1;align-items:flex-start;min-width:0;font-size:13px}
+#reviewEditor .mrFile input[type=checkbox]{margin-top:2px}
+.mrFile>label span{min-width:0;overflow-wrap:anywhere}
+#reviewEditor .mrFile small{margin-top:4px}
+.mrFile .mrEpisode{font-size:12px;flex:none;color:var(--dim)}
+#reviewEditor .mrEpisode input[type=number]{width:69px;min-height:34px}
+.mrOff,.mrEpisode:has(:disabled){opacity:.62}
+.mrOff>label,.mrEpisode:has(:disabled){cursor:default}
+#mrPages:not(:empty){justify-content:center;margin-top:14px}
+#mrFoot{border-top:1px solid var(--line);background:var(--paper)}
+#reviewEditor #mrConfirm{background:var(--main);color:var(--paper);padding:11px 18px;white-space:nowrap;font-size:14px}
+#mrFoot small{margin-top:3px}
+#mrError{padding:10px 24px;overflow-y:auto;max-height:20dvh;background:var(--wash);font-size:13px}
+#reviewEditor #mrError button{margin-left:8px;padding:4px 8px}
+.mrRecord>.mrSubhead{margin-top:14px}
+.mrRecord summary{cursor:pointer;color:var(--main);font-size:13px;padding:7px 0}
+.mrSaved{font-size:13px;margin:5px 0;background:var(--subtle);padding:9px 14px;border-radius:8px}
+.mrRecordActions{justify-content:flex-end;flex-wrap:wrap}
+@media(max-width:600px){
+ #reviewEditor{width:100%;margin:auto 0 0;border-radius:18px 18px 0 0;max-height:96dvh}
+ #reviewEditor .mrFrame{max-height:96dvh}
+ #mrMain{padding:14px 16px}
+ .mrHead,#mrFoot,#mrError{padding:12px 16px}
+ #mrFoot{padding-bottom:max(12px,env(safe-area-inset-bottom))}
+ .mrHead h2{font-size:18px}
+ #reviewEditor .mrTools2 button{font-size:12px;padding:5px}
+ .mrFields{gap:10px 8px}
+ #reviewEditor .mrFields select,#reviewEditor .mrFields input:not([type=checkbox]){padding:6px 8px;font-size:14px}
+ .mrFile{gap:8px;padding:10px 1px}
+ .mrFile .mrEpisode{display:grid;gap:3px}
+ #reviewEditor .mrEpisode input[type=number]{width:61px;padding:5px 7px}
+ .reviewLine{gap:7px}
+ .reviewLine .reviewCheck{font-size:12px;padding:8px}
+ .discover .discTabs [data-confirmed]{margin-left:0}
+ .discover .discTabs button{font-size:13px;padding:10px 5px}
+}
+@media(max-width:365px){
+ #reviewEditor #mrConfirm{padding:10px 12px}
+ .mrFields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .discover .discTabs button{font-size:12px;padding:10px 3px}
+}
 .reviewTip{display:flex;justify-content:flex-start;gap:10px;min-width:0;width:100%;margin:16px 0 0;padding:11px 14px;border-radius:12px;background:var(--subtle);color:var(--dim);text-align:left;font-size:13px}
 .reviewTip b{color:var(--main);font-weight:650;flex:none}
 .reviewTip span{overflow-wrap:anywhere;line-height:1.5}

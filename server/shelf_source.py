@@ -91,10 +91,11 @@ def verified_probe(x, url, d):
     return dict(d, folders=folders)
 
 
-def verified_videos(d, proof, quality, group):
-    """Only individual videos bound to this work by the private inventory."""
+def verified_videos(d, proof, quality, group, episodes=(1,), manual=False):
+    """Bind exact files only. Archives require an explicit manual selection."""
     if not proof or not d.get("scan_complete") or d.get("error"):
         return {}
+    allowed = set(episodes)
     picked = {}
     for f in d["folders"]:
         folder = str(f["fid"])
@@ -102,15 +103,22 @@ def verified_videos(d, proof, quality, group):
             continue
         for v in f["files"]:
             title, size = v["name"], v.get("size", 0)
-            if (
-                v["kind"] != "video"
-                or size <= 0
-                or not re.search(r"\.(mkv|mp4|avi|mov|m4v|ts)$", title, re.I)
-            ):
+            video = v["kind"] == "video" and re.search(r"\.(mkv|mp4|avi|mov|m4v|ts)\Z", title, re.I)
+            archive = (
+                manual
+                and v["kind"] == "archive"
+                and re.search(r"\.(exe|zip|rar|7z)\Z", title, re.I)
+            )
+            if not (video or archive) or size <= 0:
                 continue
             fid = str(v["fid"])
             key = ref(f["path"] + "\0" + title + "\0" + str(size))
-            if proof.get(key) != 1 or not re.fullmatch("[a-zA-Z0-9_-]+", fid):
+            number = proof.get(key)
+            if (
+                type(number) is not int
+                or number not in allowed
+                or not re.fullmatch("[a-zA-Z0-9_-]+", fid)
+            ):
                 continue
             if key in picked:
                 return {}  # Same path, title and size no longer identify a unique file.
@@ -123,12 +131,17 @@ def verified_videos(d, proof, quality, group):
                 )
             )
             rank = (score(label, quality, group) + (40 if chinese else 0), size)
-            picked[key] = dict(v, folder=folder, label=title, rank=rank, number=1)
-    return {1: list(picked.values())} if picked else {}
+            picked[key] = dict(v, folder=folder, label=title, rank=rank, number=number)
+    output = collections.defaultdict(list)
+    for video in picked.values():
+        output[video["number"]].append(video)
+    return dict(output)
 
 
 def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None):
-    verified = x.get("verifiedExtra") is True
+    manual = x.get("manualConfirmed") is True
+    verified = manual or x.get("verifiedExtra") is True
+    episodes = x.get("manualEpisodes", []) if manual else (1,)
     refs = list(entries(x, [] if verified else configured(x["id"])))
     if verified:
         refs = [
@@ -150,7 +163,7 @@ def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None):
         try:
             d = verified_probe(x, url, d)
             if verified:
-                options = verified_videos(d, x["proof"][ref(url)], quality, group)
+                options = verified_videos(d, x["proof"][ref(url)], quality, group, episodes, manual)
             elif film_choice:
                 pair = film_choice(x, d, lambda b: score(b, quality, group))
                 options = {}
@@ -177,7 +190,9 @@ def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None):
                     n: [
                         v
                         for v in rows
-                        if proof.get(ref(paths[v["folder"]] + "\0" + v["name"] + "\0" + str(v["size"])))
+                        if proof.get(
+                            ref(paths[v["folder"]] + "\0" + v["name"] + "\0" + str(v["size"]))
+                        )
                         == n
                     ]
                     for n, rows in options.items()
@@ -202,7 +217,9 @@ def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None):
     if refs:
         with cf.ThreadPoolExecutor(max_workers=3) as ex:
             for i, ((url, extra), (options, state)) in enumerate(zip(refs, ex.map(inspect, refs))):
-                report.append(dict(ref=ref(url), extra=extra, status=state, episodes=sorted(options)))
+                report.append(
+                    dict(ref=ref(url), extra=extra, status=state, episodes=sorted(options))
+                )
                 for n, rows in options.items():
                     for v in rows:
                         if not any(
@@ -222,6 +239,12 @@ def profile(k, x, l, quality="auto", group="", pin="", ttl=2700, film_choice=Non
     pool, report = pool_for(x, quality, group, pin, ttl, film_choice)
     top = {n: rows[0] for n, rows in pool.items()}
     have = {a[0] for a in l.get("episodes", [])} | set(l.get("disk", []))
+    if x.get("manualConfirmed"):
+        _, name, sn, _, path = layout(x, l)
+        if sn is not None:
+            have.update(disk(path, sn))
+        elif on_disk(name, None):
+            have.add(1)
     if film_choice and l:
         have.add(1)
     picks = [v for n, v in top.items() if n not in have]
@@ -245,6 +268,8 @@ def profile(k, x, l, quality="auto", group="", pin="", ttl=2700, film_choice=Non
         alternatives={str(n): len(r) for n, r in pool.items() if len(r) > 1},
         sources=report,
         sourceState=status,
-        signatures={str(n): ref("|".join(sorted(fingerprint(v) for v in r))) for n, r in pool.items()},
+        signatures={
+            str(n): ref("|".join(sorted(fingerprint(v) for v in r))) for n, r in pool.items()
+        },
         releases=[t for t, count in labels.most_common(3)],
     )

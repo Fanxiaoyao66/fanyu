@@ -40,7 +40,9 @@ def request(tid, season):
         headers["Authorization"] = "Bearer " + env["TMDB_BEARER_TOKEN"]
     else:
         raise ValueError("credentials missing")
-    url = "https://api.themoviedb.org/3/tv/%d/season/%d?" % (tid, season) + urllib.parse.urlencode(q)
+    url = "https://api.themoviedb.org/3/tv/%d/season/%d?" % (tid, season) + urllib.parse.urlencode(
+        q
+    )
     with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=5) as r:
         data = json.loads(r.read(8 * 1024**2))
     if int(data["season_number"]) != season:
@@ -57,6 +59,8 @@ def request(tid, season):
 
 
 def names(x, numbers):
+    if x.get("manualConfirmed"):
+        return {}
     try:
         tid = int(x["tid"])
         sn = int(x["sn"])

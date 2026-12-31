@@ -28,6 +28,77 @@ def tasks():
     ]
 
 
+def manual_folder(x):
+    """Use a stable, separate library location for each explicit selection."""
+    key = x.get("manualKey")
+    if (
+        x.get("manualConfirmed") is not True
+        or not isinstance(key, str)
+        or not re.fullmatch("[0-9a-f]{24}", key)
+    ):
+        raise ValueError("人工确认记录无效")
+    title = x.get("n")
+    if not isinstance(title, str):
+        raise ValueError("作品标题无效")
+    title = re.sub(r'[/\\:*?"<>|\x00-\x1f\x7f]+', " ", title)
+    title = re.sub(r"(?i)s(\d+)e(?=\d)", r"S\1 E", title)
+    title = " ".join(title.split()).strip(" .-")
+    year = str(x.get("year") or "")
+    suffix = " (" + year + ")" if x["fmt"] == "MOVIE" and re.fullmatch("[12][0-9]{3}", year) else ""
+    suffix += " [Fanyu-" + key[:16] + "]"
+    title = title.encode()[: 203 - len(suffix)].decode("utf-8", errors="ignore").rstrip(" .")
+    if not title:
+        raise ValueError("作品标题无效")
+    return title + suffix
+
+
+def manual_target(x, link):
+    name = manual_folder(x)
+    fmt, sn, eps = x.get("fmt"), x.get("seasonNo"), x.get("manualEpisodes")
+    if (
+        fmt not in ("TV", "OVA", "SPECIAL", "MOVIE")
+        or x["movie"] != (fmt == "MOVIE")
+        or type(sn) is not int
+        or (not 1 <= sn <= 99 if fmt == "TV" else sn != 0)
+        or not isinstance(eps, list)
+        or not eps
+        or any(type(n) is not int or not 1 <= n <= 3000 for n in eps)
+        or len(eps) != len(set(eps))
+        or x.get("ep") != max(eps)
+        or x["movie"]
+        and eps != [1]
+    ):
+        raise ValueError("人工确认的类型或季集编号不一致")
+    requested = set(eps)
+    proofs = x.get("proof")
+    if not isinstance(proofs, dict):
+        raise ValueError("缺少已确认的文件记录")
+    bound = set()
+    for entry in x["candidates"]:
+        proof = proofs.get(ref(entry["quark"]))
+        if (
+            not isinstance(proof, dict)
+            or not proof
+            or any(
+                not isinstance(fp, str)
+                or not re.fullmatch("[a-f0-9]{16}", fp)
+                or type(n) is not int
+                or n not in requested
+                for fp, n in proof.items()
+            )
+        ):
+            raise ValueError("缺少已确认的文件记录")
+        if len(set(proof.values())) != len(proof) or bound.intersection(proof.values()):
+            raise ValueError("每集仅可选择一个文件")
+        bound.update(proof.values())
+    season = None if x["movie"] else sn
+    try:
+        ensure_allowed(name, season, link)
+    except ValueError:
+        raise ValueError("该作品或季度已暂停下载")
+    return link, name, season
+
+
 def target(x):
     if not DOWNLOADS:
         raise ValueError("本机未启用下载")
@@ -38,6 +109,8 @@ def target(x):
     link = x["candidates"][0]["quark"]
     if not share(link):
         raise ValueError("资源链接需要核对")
+    if x.get("manualConfirmed"):
+        return manual_target(x, link)
     movie = x["movie"]
     if not x["tid"] or not x.get("conf") or x["conf"] < 0.6:
         raise ValueError("作品身份待核对")
@@ -107,7 +180,7 @@ def target(x):
 
 
 def active(x, rows):
-    if x["movie"]:
+    if x["movie"] or x.get("manualConfirmed"):
         return False
     codes = {share(i["quark"]) for i in x["candidates"]}
     titles = {
@@ -121,7 +194,9 @@ def active(x, rows):
         )
         for n in [x["n"], *x["alt"]]
     }
-    return any(sn == x.get("season") and (code in codes or title in titles) for title, sn, code in rows)
+    return any(
+        sn == x.get("season") and (code in codes or title in titles) for title, sn, code in rows
+    )
 
 
 def on_disk(name, season):

@@ -29,9 +29,16 @@ def private(idx, sel, sources, raw):
         for u in links:
             if share(u):
                 urls[ref(u)] = u
+    import shelf_manual
+
+    manual = {str(row["id"]): row for row in shelf_manual.ledger().values()}
+    inventory = shelf_manual.Inventory(urls) if manual else None
     for k, x in idx.items():
         rec = a.get("refs", {}).get(k, {})
         x["proof"] = {}
+        if x.get("manualConfirmed"):
+            sources[k] = shelf_manual.bind(x, manual.get(k), urls, inventory)
+            continue
         if x.get("verifiedExtra"):
             sources[k] = []
             if not rec.get("verifiedExtra") or rec.get("route") != x["ids"][3]:
@@ -57,6 +64,9 @@ def private(idx, sel, sources, raw):
 
 
 def public(d, a, sel, added):
+    import shelf_manual
+
+    shelf_manual.undecorate(d)
     metrics = d["metrics"].copy()
     items = d["items"]
     metrics.update(
@@ -109,15 +119,5 @@ def public(d, a, sel, added):
             continue
         for x in rows:
             x["seriesKey"] = g
-    from shelf_review import public as public_review
-
-    review, stats = public_review(a)
-    d["discovery"] = dict(
-        added=len(added),
-        series=sum(len(r) > 1 for r in groups.values()),
-        status=status(),
-        at=a.get("at"),
-        review=review,
-        reviewStats=stats,
-    )
-    return d
+    d["discovery"] = dict(status=status(), at=a.get("at"))
+    return shelf_manual.project(d, a)

@@ -64,59 +64,122 @@ def make(path):
         raise ValueError("directory")
 
 
-def extract(arc, out, v, pws):
+def run_7z(cmd, password, output, limit, timeout):
+    import resource
+
+    with subprocess.Popen(
+        cmd, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.DEVNULL
+    ) as proc:
+        try:
+            resource.prlimit(proc.pid, resource.RLIMIT_FSIZE, (limit, limit))
+            proc.communicate((password + "\n").encode(), timeout=timeout)
+        except Exception:
+            proc.kill()
+            raise
+    return proc.returncode == 0
+
+
+def manual_member(listing):
+    """Without trustworthy episode numbers only a single, unambiguous video is eligible."""
+    if len(listing) > 2 * 1024**2:
+        raise ValueError("archive listing")
+    blocks = listing.decode("utf-8").replace("\r\n", "\n").strip("\n").split("\n\n")
+    if len(blocks) > 512:
+        raise ValueError("archive listing")
+    video = None
+    seen = set()
+    for block in blocks:
+        row = {}
+        for line in block.splitlines():
+            key, sep, value = line.partition(" = ")
+            if not sep or key in row:
+                raise ValueError("archive listing")
+            row[key] = value
+        name = row.get("Path", "")
+        attrs = row.get("Attributes", "")
+        parts = re.split(r"[/\\]", name.rstrip("/\\"))
+        canonical = "/".join(parts).casefold()
+        if (
+            not name
+            or len(name) > 1024
+            or canonical in seen
+            or name.startswith(("@", "-"))
+            or any(p in ("", ".", "..") for p in parts)
+            or re.search(r"[:*?\x00-\x1f\x7f]", name)
+            or row.get("Symbolic Link")
+            or row.get("Hard Link")
+            or row.get("Alternate Stream") == "+"
+            or re.search(r"(?:^|\s)[bclps][rwxStTs-]{9}", attrs)
+        ):
+            raise ValueError("archive path")
+        seen.add(canonical)
+        if (
+            row.get("Folder") == "+"
+            or attrs.startswith("D")
+            or re.search(r"(?:^|\s)d[rwxStTs-]{9}", attrs)
+        ):
+            continue
+        if re.search(r"\.(?:ass|srt|ssa|vtt|txt|nfo|jpg|jpeg|png|ttf|otf)\Z", name, re.I):
+            continue
+        if video is not None or not re.search(r"\.(?:mkv|mp4|avi|mov|m4v|ts)\Z", name, re.I):
+            raise ValueError("archive contents")
+        video = row
+    if not video:
+        raise ValueError("archive contents")
+    return video
+
+
+def extract(arc, out, v, pws, manual=False):
     # Never execute self-extracting files or trust internal filenames as output paths.
     for pw in [""] + [
         s for s in pws[:6] if isinstance(s, str) and s and len(s) < 120 and "\n" not in s
     ]:
         cmd = ["7z", "l", "-slt", "-ba", str(arc)]
-        r = subprocess.run(cmd, input=(pw + "\n").encode(), capture_output=True, timeout=45)
-        if r.returncode:
-            continue
-        items = []
-        for block in r.stdout.decode(errors="replace").strip().split("\n\n"):
-            row = dict(s.split(" = ", 1) for s in block.splitlines() if " = " in s)
-            nm = row.get("Path", "")
-            safe = not (
-                nm.startswith(("@", "-", "/", "\\"))
-                or ".." in re.split(r"[/\\]", nm)
-                or ":" in nm
-                or row.get("Symbolic Link")
-                or row.get("Hard Link")
-            )
-            if (
-                safe
-                and VIDEO.search(nm)
-                and epnum(Path(nm).name) == v["number"]
-                and not EXTRA.search(nm)
-                and not (season_hints(nm) - {v["season"]})
-            ):
-                items.append(row)
-        if len(items) != 1:
-            raise ValueError("archive numbering")
-        item = items[0]
+        if manual:
+            # A malicious archive may have an enormous directory even when its file is small.
+            with tempfile.TemporaryFile(dir=arc.parent) as listing:
+                if not run_7z(cmd, pw, listing, 2 * 1024**2, 45):
+                    continue
+                listing.seek(0)
+                item = manual_member(listing.read(2 * 1024**2 + 1))
+        else:
+            r = subprocess.run(cmd, input=(pw + "\n").encode(), capture_output=True, timeout=45)
+            if r.returncode:
+                continue
+            items = []
+            for block in r.stdout.decode(errors="replace").strip().split("\n\n"):
+                row = dict(s.split(" = ", 1) for s in block.splitlines() if " = " in s)
+                nm = row.get("Path", "")
+                safe = not (
+                    nm.startswith(("@", "-", "/", "\\"))
+                    or ".." in re.split(r"[/\\]", nm)
+                    or ":" in nm
+                    or row.get("Symbolic Link")
+                    or row.get("Hard Link")
+                )
+                if (
+                    safe
+                    and VIDEO.search(nm)
+                    and epnum(Path(nm).name) == v["number"]
+                    and not EXTRA.search(nm)
+                    and not (season_hints(nm) - {v["season"]})
+                ):
+                    items.append(row)
+            if len(items) != 1:
+                raise ValueError("archive numbering")
+            item = items[0]
         size = int(item["Size"])
         nm = item["Path"]
         if not 0 < size < min(
             shutil.disk_usage(out.parent).free - 536870912, 4 * v["size"] + 104857600
         ) or nm.startswith(("@", "-")):
             raise ValueError("archive member")
-        import resource
-
         opts = ["7z", "x", "-so", "-spd", "-y", str(arc), "--", nm]
         with out.open("xb") as f:
-            with subprocess.Popen(
-                opts, stdin=subprocess.PIPE, stdout=f, stderr=subprocess.DEVNULL
-            ) as proc:
-                try:
-                    resource.prlimit(proc.pid, resource.RLIMIT_FSIZE, (size, size))
-                    proc.communicate((pw + "\n").encode(), timeout=450)
-                except Exception:
-                    proc.kill()
-                    raise
+            ok = run_7z(opts, pw, f, size, 450)
             f.flush()
             os.fsync(f.fileno())
-        if proc.returncode == 0 and tr.valid(out, size, video=True):
+        if ok and tr.valid(out, size, video=True):
             return Path(nm).suffix.lower()
         out.unlink(missing_ok=True)
     raise ValueError("archive")
@@ -124,7 +187,9 @@ def extract(arc, out, v, pws):
 
 def addsub(sub, path):
     ext = sub.get("ext", "")
-    if ext not in ("ass", "srt", "ssa", "sub", "vtt") or not sub.get("url", "").startswith("https://"):
+    if ext not in ("ass", "srt", "ssa", "sub", "vtt") or not sub.get("url", "").startswith(
+        "https://"
+    ):
         return False
     dest = path.with_suffix(".zh." + ext)
     if dest.exists() or dest.is_symlink():
@@ -141,7 +206,12 @@ def addsub(sub, path):
     )
     with urllib.request.urlopen(req, timeout=35) as r:
         data = r.read(16 * 1024**2)
-        if r.status != 200 or not data or len(data) >= 16 * 1024**2 or b"<html" in data[:1000].lower():
+        if (
+            r.status != 200
+            or not data
+            or len(data) >= 16 * 1024**2
+            or b"<html" in data[:1000].lower()
+        ):
             return False
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, suffix=".part") as f:
         f.write(data)
@@ -155,7 +225,9 @@ def addsub(sub, path):
 
 
 def mark_candidates(m, pool, report, goal):
-    sigs = {str(n): ref("|".join(sorted(fingerprint(v) for v in pool[n]))) for n in goal if n in pool}
+    sigs = {
+        str(n): ref("|".join(sorted(fingerprint(v) for v in pool[n]))) for n in goal if n in pool
+    }
     absent = sorted(set(goal) - set(pool))
     state = (
         "expired"
@@ -204,17 +276,36 @@ def account_url(fid):
     return row["urls"][fid], row["cookie"] + "; " + (row.get("dlcookies", {}).get(fid) or "")
 
 
+def movie_conflict(folder):
+    return (
+        folder.is_symlink()
+        or folder.resolve().parent != MOV.resolve()
+        or folder.exists()
+        and (not folder.is_dir() or any(not p.name.startswith(".fanyu-") for p in folder.iterdir()))
+    )
+
+
 def transfer(ctl, x, l, mode, specific, pref, m):
     _, name, sn, off, path = layout(x, l)
+    movie = sn is None
+    if movie:
+        # Explicit film picks use the same private staging, validation and extraction as episodes.
+        if not x.get("manualConfirmed") or mode != "download":
+            return "denied"
+        if l or on_disk(name, None):
+            return "owned"
+        path = MOV / name
+        if movie_conflict(path):
+            return "conflict"
     pool, report = pool_for(x, **pref)
-    goal = wanted(x, l, pool, mode, specific)
+    goal = [1] if movie else wanted(x, l, pool, mode, specific)
     state, absent, total = mark_candidates(m, pool, report, goal)
     todo = [n for n in goal if n in pool]
     if not goal:
         return "current" if pool or mode == "repair" else state
     if not todo:
         return state
-    if shutil.disk_usage(TV).free < total + 2 * 1024**3:
+    if shutil.disk_usage(MOV if movie else TV).free < total + 2 * 1024**3:
         return "space"
     with source_lock("folder:" + str(path.parent)):
         make(path.parent)
@@ -243,7 +334,7 @@ def transfer(ctl, x, l, mode, specific, pref, m):
         ensure_allowed(name, sn, public_part(v["link"]))
         if path.is_symlink() or path.parent.is_symlink():
             raise ValueError("path")
-        return n + off not in disk(path, sn)
+        return not movie_conflict(path) if movie else n + off not in disk(path, sn)
 
     def worker(n, v, saved):
         fid = str(saved["fid"])
@@ -252,8 +343,10 @@ def transfer(ctl, x, l, mode, specific, pref, m):
         def resolve():
             return account_url(fid)
 
-        stem = "%s - S%02dE%02d" % (name, sn, n + off)
-        stage = path / (".fanyu-" + hashlib.sha256((fid + stem).encode()).hexdigest()[:24] + ".stage")
+        stem = name if movie else "%s - S%02dE%02d" % (name, sn, n + off)
+        stage = path / (
+            ".fanyu-" + hashlib.sha256((fid + stem).encode()).hexdigest()[:24] + ".stage"
+        )
         if not current(n, v):
             return None
         if stage.is_symlink():
@@ -267,7 +360,7 @@ def transfer(ctl, x, l, mode, specific, pref, m):
                 v["size"],
                 fid,
                 ctl.UA_DL,
-                kind="archive" if arc else "episode",
+                kind="archive" if arc else "movie" if movie else "episode",
                 md5=saved.get("md5"),
                 video=not arc,
                 slots=16,
@@ -282,7 +375,7 @@ def transfer(ctl, x, l, mode, specific, pref, m):
             if src.is_symlink() or src.exists():
                 raise ValueError("path")
             try:
-                ext = extract(stage, src, v, get_pws(v))
+                ext = extract(stage, src, v, get_pws(v), manual=x.get("manualConfirmed") is True)
             except Exception as exc:
                 src.unlink(missing_ok=True)
                 # A rejected, fully downloaded package is not a resumable video.
@@ -391,11 +484,13 @@ def transfer(ctl, x, l, mode, specific, pref, m):
                     continue
                 saved = save_batch([pool[n][0] for n in chunk])
                 for n in chunk:
-                    tasks.append(ex.submit(work, n, saved.get(str(pool[n][0]["fid"])), len(chunk) > 1))
+                    tasks.append(
+                        ex.submit(work, n, saved.get(str(pool[n][0]["fid"])), len(chunk) > 1)
+                    )
         for task in tasks:
             task.result()
     # Episode numbers in mixed folders can belong to the TV run instead.
-    if published and not x.get("verifiedExtra"):
+    if published and not x.get("verifiedExtra") and not x.get("manualConfirmed"):
         m.out("subtitles")
         used = collections.defaultdict(list)
         for dst, v in published.values():
@@ -417,17 +512,14 @@ def transfer(ctl, x, l, mode, specific, pref, m):
 
 
 def film_transfer(ctl, x, l, pref, m, film_choice, name):
+    if x.get("manualConfirmed"):
+        return transfer(ctl, x, l, "download", [], pref, m)
     pool, report = pool_for(x, **pref, film_choice=film_choice)
     state, _, _ = mark_candidates(m, pool, report, [1])
     if 1 not in pool:
         return state
     folder = MOV / name
-    if (
-        folder.is_symlink()
-        or folder.resolve().parent != MOV.resolve()
-        or folder.exists()
-        and any(not p.name.startswith(".fanyu-") for p in folder.iterdir())
-    ):
+    if movie_conflict(folder):
         return "conflict"
     last = None
     for i, v in enumerate(pool[1]):
@@ -512,6 +604,8 @@ def execute(ctl, a, film_choice):
         or quality not in ("auto", "1080", "4k")
         or not re.fullmatch(r"[\w \u4e00-\u9fff.+&-]{0,32}", group)
     ):
+        return "denied"
+    if mode == "episode" and x.get("manualConfirmed") and ep not in x["manualEpisodes"]:
         return "denied"
     if season is None and mode not in ("preview", "download"):
         return "denied"

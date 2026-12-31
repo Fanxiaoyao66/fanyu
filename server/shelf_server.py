@@ -56,9 +56,11 @@ class Shelf(BaseHTTPRequestHandler):
             return Media(self).do_POST()
         try:
             n = int(self.headers.get("Content-Length", "0"))
-            if not 1 <= n <= 300:
+            if not 1 <= n <= 16384:
                 raise ValueError()
             request = json.loads(self.rfile.read(n))
+            if n > 300 and request.get("action") != "manualConfirm":
+                raise ValueError()
             request["key"] = self.headers["X-Shelf-Key"]
             try:
                 status, body = self.server.state.action(request)

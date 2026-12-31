@@ -372,7 +372,7 @@ def resolve(snapshots, owners, selected):
                 owner = str(next(iter(strong)))
                 q = bg[int(owner)]
             else:
-                review.add(("", 0, "身份待核对"))
+                review.add(triage.identity(pending, code, snap, kind, fmt))
                 continue
         direct = {owner}
         if q["route"].startswith("tv/"):
@@ -625,7 +625,7 @@ def run():
             )
         ).encode()
     ).hexdigest()
-    if sig == last.get("signature") and "--force" not in sys.argv:
+    if sig == last.get("signature") and "reviewEvidence" in last and "--force" not in sys.argv:
         return (
             "--publish" in sys.argv
             and out.stat().st_mtime_ns > (PR.parent / "site/catalog.js").stat().st_mtime_ns

@@ -62,7 +62,7 @@ items.forEach(x=>{
  x.labels=Object.keys(x.t).sort((a,b)=>x.t[b][0]-x.t[a][0]);x.labels.forEach(t=>alltags.add(t))
  const sn=x.seasonNo,root=x.n.replace(/[【】]/g,'').replace(/\s*(?:第\s*[一二三四五六七八九十\d]+\s*[季期]|第\s*\d+\s*部分|S\d+)\s*$/i,'')
  const aliases=sn&&x.seriesKey?[root+' S'+sn,root+' S'+String(sn).padStart(2,'0'),root+' 第'+sn+'季',root+' 第'+('零一二三四五六七八九十'[sn]||sn)+'季']:[]
- if(x.verifiedExtra&&x.parentName)aliases.push(x.parentName,x.parentName+' '+x.kind)
+ if((x.verifiedExtra||x.manualConfirmed)&&x.parentName)aliases.push(x.parentName,x.parentName+' '+x.kind)
  x.nameSearch=normalize([x.n,x.j,...x.alt,...aliases,(x.ids[2]?'bgm:'+x.ids[2]:'anilist:'+x.ids[0])].join('|'))
  x.search=normalize([...x.genres,...x.g.filter(g=>g!=='Hentai'&&g!=='Ecchi'),...x.labels,x.year,...x.cast.map(c=>c[0]),...x.studio,welfare[x.wt],levels[x.lvl]].join('|'))
  const pos=priorities.indexOf(x.id)
@@ -712,7 +712,7 @@ function discCase(row){
  const ai=!!aiNote||suggestions.some(v=>/\bBGE\b|AI 辅助/i.test(v.basis))
  const noOwner=Number(row.id)===0&&reason==='身份待核对'
  const names=normalize((noOwner?pendingTitles:suggestions.map(v=>v.title)).join('|'))
- return {x:byid.get(Number(row.id)),noOwner,category,reason,detail:detail===reason?'':detail,season:discCount(row.season),suggestions,aiNote,ai,names}
+ return {x:byid.get(Number(row.id)),caseId:typeof row.caseId==='string'?row.caseId:'',noOwner,category,reason,detail:detail===reason?'':detail,season:discCount(row.season),suggestions,aiNote,ai,names}
 }
 // Unconfirmed associations only index existing works. They never become catalog or download IDs.
 const discCases=(discovery.review||[]).map(discCase)
@@ -743,7 +743,7 @@ function reviewPanel(x,position){
    const meta=[r.x!==x?'来自 '+r.x.n:'',r.reason,r.detail].filter(Boolean).join(' · ')
    const hints=r.suggestions.length?'<b class="reviewLabel">'+(r.ai?'AI 建议':'候选作品')+' · '+r.suggestions.length+' 部</b><ul>'+r.suggestions.map(proposal).join('')+'</ul>':'<b class="reviewLabel">暂未确认片名</b>'
    return '<section class="reviewGroup"><div class="reviewTitle"><b>'+esc(caseType(r))+'</b><small>未确认</small></div><p>'+esc(meta)+'</p>'+
-    (r.aiNote?'<p class="reviewAI">AI 辅助 · '+esc(r.aiNote)+'</p>':'')+hints+'</section>'
+    (r.aiNote?'<p class="reviewAI">AI 辅助 · '+esc(r.aiNote)+'</p>':'')+hints+checkCase(r)+'</section>'
   }).join('')+'</div>'
 }
 function addReviewTab(x){
@@ -787,7 +787,7 @@ function caseSummary(row){
  if(top)parts.push([top.strong?'较强线索':'可能相关',top.basis].filter(Boolean).join(' · '))
  const body='<span><strong>'+esc(row.x?.n||'尚未确认作品')+'</strong><b class="discHint">'+esc(label)+'</b><small>'+esc(parts.filter(Boolean).join(' · '))+'</small></span>'
  const pending=row.noOwner&&pendingTitles.length?'<details class="pendingTitles"><summary>未确认原作 · '+pendingTitles.length+' 部</summary><p>片名来自片库未匹配清单，片源情况尚未确认。</p><ol>'+pendingTitles.map(n=>'<li>'+esc(n)+'</li>').join('')+'</ol></details>':''
- return row.x?'<button type="button" class="newRow" data-open="'+row.x.id+'" data-review-row="'+row.position+'">'+body+icon('right')+'</button>':'<div class="newRow">'+body+'</div>'+pending
+ return caseLine(row,row.x?'<button type="button" class="newRow" data-open="'+row.x.id+'" data-review-row="'+row.position+'">'+body+icon('right')+'</button>':'<div class="newRow">'+body+'</div>')+pending
 }
 function groupCases(rows,q){
  const groups=new Map(),list=[]
@@ -813,7 +813,7 @@ function workSummary(group,q){
  const sample=names.slice(0,3).join('、')+(names.length>3?' 等 '+names.length+' 部':'')
  const source=group.some(r=>r.ai&&r.suggestions.length)?'含 AI 建议':'候选片名'
  const caption=sample?source+' · '+sample:row.aiNote||row.detail||row.reason
- return '<button type="button" class="newRow" data-open="'+row.x.id+'" data-review-row="'+row.position+'"><span><strong>'+esc(row.x.n)+'</strong><b class="discHint">'+group.length+' 组 · '+esc(categories)+'</b><small>'+esc(caption)+'</small></span>'+icon('right')+'</button>'
+ return caseLine(group.find(r=>r.caseId),'<button type="button" class="newRow" data-open="'+row.x.id+'" data-review-row="'+row.position+'"><span><strong>'+esc(row.x.n)+'</strong><b class="discHint">'+group.length+' 组 · '+esc(categories)+'</b><small>'+esc(caption)+'</small></span>'+icon('right')+'</button>')
 }
 function openDiscovery(){
  cur=null
@@ -821,7 +821,7 @@ function openDiscovery(){
  const stats=discovery.reviewStats
  $('detail').innerHTML='<div class="about discover"><h2 id="dialogName">系列发现</h2>'+
   '<section id="discStatus" class="scanhead" aria-label="分享巡检进度"></section>'+
-  '<div class="discTabs" role="group" aria-label="作品匹配结果"><button data-disctab="new">已补录 '+fmt(discItems.length)+'</button><button data-disctab="review">待核对 '+fmt(discCases.length)+'</button></div>'+
+  '<div class="discTabs" role="group" aria-label="作品匹配结果"><button data-disctab="new">已补录 '+fmt(discItems.length)+'</button><button data-disctab="review">待核对 '+fmt(discCases.length)+'</button>'+((discovery.manualCount!=null||discCases.some(r=>r.caseId))?'<button data-confirmed="0">已确认 '+fmt(discCount(discovery.manualCount))+'</button>':'')+'</div>'+
   '<div id="discSummary" hidden>'+(stats?'<b>初始疑点 '+fmt(discCount(stats.raw))+'　自动排除 '+fmt(discCount(stats.filtered))+'　自动匹配 '+fmt(discCount(stats.matched))+'</b>':'')+
   (aiStats?'<b>AI 复核 '+fmt(discCount(stats.aiChecked))+' 组　提出建议 '+fmt(discCount(stats.aiSuggested))+' 组　核实为已收录 '+fmt(discCount(stats.aiResolved))+' 组</b>':'')+
   '<p>筛选数字按疑点组统计。同一原作可有多组关联，点击片名查看候选和依据。未确认的候选不可下载。</p></div>'+
@@ -903,13 +903,320 @@ function drawCases(){
  const list=rows.slice(first,first+discPageSize).map(row=>{
   if(review)return view.grouped?workSummary(row,q):caseSummary(row)
   const x=row
-  const note=[x.year,seasonTitle(x),x.infoOnly?'仅资料与片源':x.verifiedExtra?'已核对片源':x.coverage?.length?x.coverage.length+' 集有源':'片源待核对']
+  const note=[x.year,seasonTitle(x),x.manualUnavailable?'片源不可用':x.manualConfirmed?'手动收录':x.infoOnly?'仅资料与片源':x.verifiedExtra?'已核对片源':x.coverage?.length?x.coverage.length+' 集有源':'片源待核对']
   const label='<span><strong>'+esc(x?.n||'尚未确认作品')+'</strong><small>'+esc(note.filter(Boolean).join(' · '))+'</small></span>'
   return x?'<button type="button" class="newRow" data-open="'+x.id+'">'+label+icon('right')+'</button>':'<div class="newRow">'+label+'</div>'
  }).join('')
  $('discNew').innerHTML=review?'':list||'<p>暂无符合条件的补录作品</p>'
  $('discReview').innerHTML=review?list||'<p>暂无符合条件的待核对关联</p>':''
  $('discPages').innerHTML=pages<=1?'':'<button data-page-no="'+(view.page-1)+'" '+(view.page<=1?'disabled':'')+'>上一页</button><span>'+view.page+' / '+pages+'</span><button data-page-no="'+(view.page+1)+'" '+(view.page>=pages?'disabled':'')+'>下一页</button>'
+}
+function checkCase(row){
+ return row?.caseId?'<button type="button" class="reviewCheck" data-check-case="'+row.position+'">核对文件</button>':''
+}
+function caseLine(row,button){
+ return row?.caseId?'<div class="reviewLine">'+button+checkCase(row)+'</div>':button
+}
+function mountReviewManager(){
+ const kinds={TV:'剧集',MOVIE:'剧场版',OVA:'OVA',SPECIAL:'特别篇'}
+ const editor=document.createElement('dialog')
+ editor.id='reviewEditor';editor.setAttribute('aria-labelledby','mrTitle')
+ document.body.appendChild(editor)
+ const pageSize=40,limit=200,cacheKey='fanyu.manual.after'
+ let revision=0,busy=false,session=null,list=[],requestAgain
+ const size=n=>n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':n>=1e3?(n/1e3).toFixed(1)+' KB':n>0?n+' B':'大小未知'
+ const option=(value,label)=>'<option value="'+esc(value)+'">'+esc(label)+'</option>'
+ const movie=()=>$('mrType').value==='MOVIE'
+ const validEpisode=n=>Number.isInteger(n)&&n>=1&&n<=999
+ const fail=e=>e.name==='TimeoutError'?'请求超时，请先在「已确认」中检查结果。':e instanceof TypeError?'无法连接服务，请稍后重试。':e.message
+ function showError(msg){
+  $('mrError').hidden=!msg
+  $('mrError').textContent=msg||''
+ }
+ function shell(title){
+  session=null;list=[]
+  editor.innerHTML='<div class="mrFrame"><div class="mrHead"><h2 id="mrTitle">'+esc(title)+'</h2><button type="button" data-mr="close" aria-label="关闭核对面板">'+icon('x')+'</button></div>'+
+   '<div id="mrMain"><p class="mrEmpty" role="status">正在读取本地巡检记录…</p></div><div id="mrError" role="alert" hidden></div><div id="mrFoot" hidden></div></div>'
+  if(!editor.open)editor.showModal()
+ }
+ function setBusy(v){
+  busy=v
+  editor.setAttribute('aria-busy',String(v))
+  $('mrMain').inert=v
+  editor.querySelectorAll('.mrHead button,#mrFoot button').forEach(b=>b.disabled=v)
+ }
+ async function load(row,focusId=0){
+  if(busy)return
+  const seq=++revision
+  requestAgain=()=>load(row,focusId)
+  shell(row?'手动核对':'已确认的作品')
+  try{
+   const data=await personal.reviewRequest(row?'manualReview':'manualList',row?{caseId:row.caseId}:{})
+   if(seq!==revision||!editor.open)return
+   if(!data){editor.close();return}
+   if(row)edit(row,data);else showList(data.items||[],focusId)
+  }catch(e){
+   if(seq!==revision||!editor.open)return
+   $('mrMain').innerHTML='<div class="mrEmpty"><p>'+esc(fail(e))+'</p><button type="button" data-mr="retry">重新读取</button></div>'
+  }
+ }
+ function edit(row,data){
+  if(data.caseId!==row.caseId||!Array.isArray(data.files))throw Error('巡检记录已更新，请刷新页面后重试。')
+  const files=data.files.map((f,index)=>{
+   const video=/\.(mkv|mp4|webm|avi|ts|m4v|mov)$/i.test(f.name)
+   const archive=/\.(exe|7z|rar|zip|ddrt\.jpg)$/i.test(f.name)
+   const available=(video||archive)&&f.available===true
+   return {...f,index,available,archive,episode:validEpisode(+f.episode)?+f.episode:0,
+    why:available?(archive?'压缩包':''):f.why||(video||archive?'片源暂不可用':'不支持该文件类型'),find:normalize([f.path,f.name].join(' '))}
+  })
+  const collate=new Intl.Collator('zh-CN',{numeric:true})
+  const order=files.slice().sort((a,b)=>a.source-b.source||collate.compare(a.path,b.path)||collate.compare(a.name,b.name))
+  const candidates=row.noOwner?[]:data.candidates||[],usable=files.filter(f=>f.available)
+  const shares=new Map()
+  if(row.noOwner)for(const f of order)if(!shares.has(f.source))shares.set(f.source,f.path||f.name)
+  const sharePicker=shares.size?'<label class="mrField">网盘分享<select id="mrShare">'+option('','全部分享 · '+shares.size+' 个')+[...shares].map(([num,label])=>option(num,'分享 '+num+' · '+label.slice(0,60))).join('')+'</select></label>':''
+  if(usable.length===1&&!usable[0].episode)usable[0].episode=1
+  const related=row.x?discCases.filter(r=>r.caseId&&r.x===row.x):[row]
+  session={row,data,files,order,candidates,page:1,share:'',chosen:new Set(),visible:[],usable:usable.length}
+  const group=related.length>1?'<label class="mrField">待核对组<select id="mrGroup">'+related.map(r=>option(r.position,caseType(r)+' · '+r.reason)).join('')+'</select></label>':''
+  $('mrMain').innerHTML='<div class="mrIntro"><strong>'+esc(row.x?.n||'原作尚未确认')+'</strong><p>'+esc([caseType(row),row.reason,row.detail].filter(Boolean).join(' · '))+'</p></div>'+group+
+   '<div class="mrFields"><label class="mrField mrWide"'+(candidates.length?'':' hidden')+'>候选作品<select id="mrCandidate">'+option('','手动填写')+candidates.map((c,i)=>option(i,[c.title,c.year,kinds[c.type],c.episodes?c.episodes+' 集':'',c.level==='strong'?'较强线索':c.level==='related'?'仅关联作品':'可能相关'].filter(Boolean).join(' · '))).join('')+'</select></label>'+
+   '<p id="mrBasis" class="mrWide"></p><label class="mrField mrWide">作品名<input id="mrName" autocomplete="off" maxlength="120" placeholder="填写要收录的作品名"></label>'+
+   '<label class="mrField">类型<select id="mrType">'+Object.entries(kinds).map(([k,v])=>option(k,v)).join('')+'</select></label>'+
+   '<label class="mrField" id="mrSeasonField">季号<input id="mrSeason" type="number" min="1" max="99" inputmode="numeric"></label>'+
+   '<label class="mrField">年份（选填）<input id="mrYear" inputmode="numeric" maxlength="4" placeholder="YYYY"></label></div>'+
+   '<div class="mrSubhead"><b>选择文件</b><small>共 '+fmt(files.length)+' 个 · 可选 '+fmt(usable.length)+' 个</small></div>'+
+   sharePicker+'<p id="mrRule"></p><div class="mrTools"><input id="mrFind" aria-label="搜索文件或目录" type="search" placeholder="搜索文件或目录" maxlength="120" autocomplete="off">'+
+   '<label><input id="mrSelected" type="checkbox">只看已选</label></div>'+
+   '<div class="mrTools mrTools2"><button type="button" data-mr="page" id="mrPageSelect">选中本页</button><button type="button" data-mr="number" id="mrNumber">按文件顺序编号</button><button type="button" data-mr="clear" id="mrClear">清空选择</button></div>'+
+   '<div id="mrFiles"></div><div id="mrPages"></div>'
+  $('mrFoot').hidden=false
+  $('mrFoot').innerHTML='<div><b id="mrTotal" role="status"></b><small id="mrHint"></small><small class="mrWarn" id="mrArchive" hidden>仅解压单视频包，不运行 EXE。包含多集、密码不匹配或无法安全解压时不会入库。</small></div><button type="button" id="mrConfirm" data-mr="confirm">确认收录</button>'
+  if($('mrGroup'))$('mrGroup').value=String(row.position)
+  $('mrName').value=row.noOwner?'':data.title||''
+  $('mrYear').value=data.year||''
+  $('mrSeason').value=data.season||row.season||1
+  $('mrType').value=Object.hasOwn(kinds,data.type)?data.type:'SPECIAL'
+  $('mrBasis').textContent=row.noOwner?'部分正片可能已收录。请先核对片名和文件，每次只选择同一分享内的一部作品。':candidates.length?'可选择候选填写作品资料，也可以自行修改。':'暂无候选，请核对文件后填写作品资料。'
+  renderFiles()
+ }
+ function renderFiles(){
+  const s=session,m=movie(),q=normalize($('mrFind').value),only=$('mrSelected').checked
+  const rows=s.order.filter(f=>(!s.share||String(f.source)===s.share)&&(!only||s.chosen.has(f.index))&&(!q||f.find.includes(q)))
+  const pages=Math.max(1,Math.ceil(rows.length/pageSize))
+  s.page=Math.max(1,Math.min(s.page,pages))
+  s.visible=rows.slice((s.page-1)*pageSize,s.page*pageSize)
+  $('mrSeasonField').hidden=$('mrType').value!=='TV'
+  $('mrRule').textContent=m?'剧场版只选一个文件，按第 1 集收录。':'同一作品最多选择 200 个文件。集号可改为 1 至 999，不能重复。'
+  $('mrPageSelect').hidden=m||only||s.row.noOwner&&!s.share
+  $('mrNumber').hidden=m
+  let folder=''
+  $('mrFiles').innerHTML=s.visible.map(f=>{
+   const key='分享 '+f.source+' · '+(f.path||'根目录')
+   const head=key===folder?'':'<div class="mrFolder">'+esc(key)+'</div>'
+   folder=key
+   const checked=s.chosen.has(f.index)
+   const check='<input type="checkbox" data-mr-file="'+f.index+'" '+(checked?'checked ':'')+(f.available?'':'disabled')+'>'
+   const ep=m||!f.available?'':'<label class="mrEpisode">集号<input type="number" min="1" max="999" inputmode="numeric" data-mr-ep="'+f.index+'" value="'+(f.episode||'')+'" aria-label="集号 '+esc(f.name)+'" '+(checked?'':'disabled')+'></label>'
+   return head+'<div class="mrFile'+(f.available?'':' mrOff')+'"><label>'+check+'<span>'+esc(f.name)+'<small>'+esc([size(f.size),f.why].filter(Boolean).join(' · '))+'</small></span></label>'+ep+'</div>'
+  }).join('')||'<p class="mrEmpty">'+(s.files.length?'没有符合筛选条件的文件。':'未找到目录记录，请等待下一次巡检。')+'</p>'
+  $('mrPages').innerHTML=pages>1?'<button data-mr="prev" '+(s.page===1?'disabled':'')+'>上一页</button><span>'+s.page+' / '+pages+'</span><button data-mr="next" '+(s.page===pages?'disabled':'')+'>下一页</button>':''
+  validate()
+ }
+ function validate(){
+  const s=session,m=movie(),selected=s.order.filter(f=>s.chosen.has(f.index)),nums=new Set()
+  const title=$('mrName').value.trim(),type=$('mrType').value,season=type==='TV'?+$('mrSeason').value:0,year=$('mrYear').value.trim()
+  let issue=''
+  if(!s.usable)issue='没有可用文件，请等待片源更新。'
+  else if(!selected.length)issue='请先选择要收录的文件。'
+  else if(m&&selected.length!==1)issue='剧场版只能选择一个视频。'
+  else if(selected.length>limit)issue='一次最多收录 200 个文件。'
+  else if(s.row.noOwner&&new Set(selected.map(f=>f.source)).size>1)issue='一次只能收录同一分享中的文件。'
+  else if(!title)issue='请填写作品名。'
+  else if(type==='TV'&&(!validEpisode(season)||season>99))issue='请填写 1 至 99 的季号。'
+  else if(year&&!/^(?:19|20)\d\d$/.test(year))issue='请填写 1900 至 2099 年或留空。'
+  const files=selected.map(f=>{
+   const episode=m?1:f.episode
+   if(!issue&&!validEpisode(episode))issue='请将已选文件的集号设为 1 至 999。'
+   if(!issue&&nums.has(episode))issue='第 '+episode+' 集重复，请调整集号或取消多选。'
+   nums.add(episode)
+   return {id:f.id,episode}
+  })
+  const available=s.visible.filter(f=>f.available)
+  $('mrPageSelect').disabled=!available.length
+  $('mrPageSelect').textContent=available.length&&available.every(f=>s.chosen.has(f.index))?'取消本页':'选中本页'
+  $('mrNumber').disabled=$('mrClear').disabled=!selected.length
+  $('mrTotal').textContent='已选 '+selected.length+' 个 · '+(selected.length?size(selected.reduce((sum,f)=>sum+f.size,0)):'0 B')
+  $('mrArchive').hidden=!selected.some(f=>f.archive)
+  $('mrHint').textContent=issue||'只收录作品和片源，不会自动下载。'
+  $('mrHint').classList.toggle('mrWarn',!!issue&&selected.length>0)
+  $('mrConfirm').disabled=busy||!!issue
+  if(issue)return null
+  const payload={caseId:s.row.caseId,revision:s.data.revision,title,type,season,files}
+  if(year)payload.year=year
+  const c=s.candidates[$('mrCandidate').value]
+  if(c)payload.candidateId=c.id
+  return payload
+}
+ function showList(rows,focusId){
+  list=rows.slice().sort((a,b)=>Number(+b.id===focusId)-Number(+a.id===focusId))
+  $('mrMain').innerHTML='<p class="mrIntro">已手动收录 '+list.length+' 项。撤销只解除本次关联，不会删除已下载的视频。</p>'+
+   (list.map((item,i)=>{
+    const name=byid.get(Number(item.owner))?.n||''
+    const note=[kinds[item.type],item.type==='TV'?'第 '+item.season+' 季':'',name?'原作 '+name:'',item.count+' 个文件'].filter(Boolean).join(' · ')
+    return '<section class="mrRecord"><div class="mrSubhead"><strong>'+esc(item.title)+'</strong><small class="'+(item.available?'':'mrWarn')+'">'+(item.available?'已确认':'片源不可用')+'</small></div><p>'+esc(note)+'</p>'+
+     '<details><summary>查看文件</summary>'+((item.files||[]).map(f=>'<div class="mrSaved"><small>'+esc(f.path)+'</small>'+esc(f.name)+'<small>'+esc(['第 '+f.episode+' 集',size(f.size),f.available?'':'缺源'].filter(Boolean).join(' · '))+'</small></div>').join('')||'<p>没有可用的目录记录。</p>')+'</details>'+
+     '<div class="mrRecordActions"><button type="button" data-mr="view" data-index="'+i+'">查看作品</button><button type="button" data-mr="undo" data-index="'+i+'">撤销收录</button></div></section>'
+   }).join('')||'<p class="mrEmpty">还没有手动确认的作品。</p>')
+ }
+ function reload(id){
+  try{sessionStorage.setItem(cacheKey,JSON.stringify({id,time:Date.now()}))}catch{}
+  location.reload()
+ }
+ async function save(params,undo=false){
+  if(!params||busy)return
+  showError('');setBusy(true)
+  if(!undo)$('mrConfirm').textContent='正在收录…'
+  try{
+   const reply=await personal.reviewRequest(undo?'manualUndo':'manualConfirm',params)
+   if(!reply){editor.close();return}
+   if(!undo&&!Number.isSafeInteger(+reply.id))throw Error('未获取到作品编号，请重新查看已确认列表。')
+   reload(undo?0:+reply.id)
+  }catch(e){
+   setBusy(false)
+   if(session){
+    $('mrConfirm').textContent='确认收录'
+    validate()
+   }
+   showError(fail(e))
+   const retry=document.createElement('button')
+   retry.dataset.mr='retry';retry.textContent='重新读取'
+   $('mrError').append(retry)
+  }
+ }
+ function chooseCandidate(){
+  const s=session,v=s.candidates[$('mrCandidate').value]
+  $('mrBasis').textContent=[v?.level==='related'?'仅为关联作品，请自行核对文件信息。':'',v?.basis].filter(Boolean).join(' ')||'请确认作品名、类型和年份。'
+  if(!v)return
+  $('mrName').value=v.title||''
+  if(Object.hasOwn(kinds,v.type))$('mrType').value=v.type
+  $('mrYear').value=v.year||''
+  renderFiles()
+ }
+ function editMetadata(){
+  if($('mrCandidate').value){
+   $('mrCandidate').value=''
+   $('mrBasis').textContent='资料已修改，将按手动填写的作品收录。'
+  }
+ }
+ function changePick(indices,add){
+  const s=session
+  if(add&&s.row.noOwner&&indices.length){
+   const share=String(s.files[indices[0]].source)
+   if((s.share&&s.share!==share)||indices.some(i=>String(s.files[i].source)!==share)){
+    renderFiles()
+    showError('一次只能选择同一分享中的文件。')
+    return
+   }
+   if(!s.share){s.share=share;$('mrShare').value=share;s.page=1}
+  }
+  if(movie()&&add)s.chosen.clear()
+  const n=indices.filter(i=>!s.chosen.has(i)).length
+  if(add&&s.chosen.size+n>limit){
+   renderFiles()
+   showError('一次最多选择 200 个文件，当前还可选 '+(limit-s.chosen.size)+' 个。')
+   return
+  }
+  for(const i of indices){
+   if(add&&s.files[i].available)s.chosen.add(i)
+   else s.chosen.delete(i)
+  }
+  renderFiles()
+ }
+ editor.oninput=e=>{
+  const t=e.target,s=session
+  if(!s||busy)return
+  if(t.id==='mrFind'){s.page=1;renderFiles();return}
+  if(t.dataset.mrEp!==undefined)s.files[+t.dataset.mrEp].episode=Number(t.value)
+  else if(['mrName','mrSeason','mrYear'].includes(t.id))editMetadata()
+  else return
+  showError('');validate()
+ }
+ editor.onchange=e=>{
+  const t=e.target,s=session
+  if(!s||busy)return
+  showError('')
+  if(t.id==='mrCandidate')chooseCandidate()
+  if(t.id==='mrType'){editMetadata();renderFiles()}
+  if(t.id==='mrSelected'){s.page=1;renderFiles()}
+  if(t.id==='mrShare'){
+   if(s.chosen.size&&!confirm('切换分享会清空当前选择，继续吗？')){t.value=s.share;return}
+   s.share=t.value;s.chosen.clear();s.page=1
+   $('mrSelected').checked=false
+   renderFiles()
+  }
+  if(t.id==='mrGroup'){
+   if(s.chosen.size&&!confirm('切换待核对组会清空当前选择，继续吗？')){t.value=String(s.row.position);return}
+   load(discCases[+t.value-1])
+  }
+  if(t.dataset.mrFile!==undefined)changePick([+t.dataset.mrFile],t.checked)
+ }
+ editor.onclick=e=>{
+  const button=e.target.closest('[data-mr]')
+  if(!button||button.disabled||busy)return
+  const action=button.dataset.mr,s=session,item=list[+button.dataset.index]
+  if(action==='close'){editor.close();return}
+  if(action==='retry'){requestAgain();return}
+  if(action==='view'){
+   editor.close()
+   if(byid.has(+item.id))open(+item.id,true);else reload(+item.id)
+   return
+  }
+  if(action==='undo'){
+   if(confirm('撤销《'+item.title+'》的手动收录？已下载的视频会保留。'))save({decisionId:item.decisionId},true)
+   return
+  }
+  if(!s)return
+  showError('')
+  if(action==='confirm'){save(validate());return}
+  if(action==='page'){
+   const indices=s.visible.filter(f=>f.available).map(f=>f.index)
+   changePick(indices,indices.some(i=>!s.chosen.has(i)))
+   return
+  }
+  if(action==='clear'){s.chosen.clear();$('mrSelected').checked=false}
+  if(action==='number')s.order.filter(f=>s.chosen.has(f.index)).forEach((f,i)=>{f.episode=i+1})
+  if(action==='prev'||action==='next')s.page+=action==='prev'?-1:1
+  renderFiles()
+  if(action==='prev'||action==='next')$('mrFiles').scrollIntoView({block:'start'})
+ }
+ editor.oncancel=e=>{if(busy)e.preventDefault()}
+ editor.onclose=()=>{
+  if(editor.open)return
+  revision++;session=null;list=[];requestAgain=null
+  editor.replaceChildren()
+ }
+ document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-check-case],[data-confirmed]')
+  if(!b||busy)return
+  if(b.dataset.confirmed!==undefined)load(null,+b.dataset.confirmed)
+  else load(discCases[+b.dataset.checkCase-1])
+ })
+ try{
+  const after=JSON.parse(sessionStorage.getItem(cacheKey)||'null')
+  sessionStorage.removeItem(cacheKey)
+  if(after&&Date.now()-after.time<120000){
+   setTimeout(()=>{
+    if(after.id&&byid.has(after.id)){
+     open(after.id,true)
+     toast('已收录，可在详情中选择下载')
+    }else{
+     openDiscovery()
+     load(null,after.id)
+    }
+   },0)
+  }
+ }catch{}
 }
 function seasons(x,refresh=false){
  const arr=bundles.get(x.seriesKey)||(x.coverage?[x]:[])
@@ -920,21 +1227,21 @@ function seasons(x,refresh=false){
   el=document.createElement('section');el.id='seriesBox';el.setAttribute('aria-label','系列作品')
   document.querySelector('.profile').after(el)
  }
- const mixed=arr.some(v=>v.verifiedExtra)
+ const mixed=arr.some(v=>v.verifiedExtra||v.manualConfirmed)
  const lines=arr.map(v=>{
   const lib=personal.season?.(v.id)
   const have=lib?.total||0,watched=lib?.done?'已看完':lib?.seen?'看过':lib?.count?'已看 '+lib.count+' 集':'未看'
-  const cov=v.coverage?.length,goal=v.ep||0
+  const cov=v.coverage?.length,goal=v.manualEpisodes?.length||v.ep||0
   const avail=cov?'片源 '+cov+(goal?' / '+goal:'')+' 集':goal?'共 '+goal+' 集 · 待核对':'片源待核对'
   if(mixed){
-   const status=v.verifiedExtra?(have?'已入库':cov?'片源已核对':'片源待核对'):lib?'入库 '+have+(goal?' / '+goal:'')+' 集':avail
+   const status=v.manualUnavailable?'片源不可用':v.verifiedExtra?(have?'已入库':cov?'片源已核对':'片源待核对'):lib?'入库 '+have+(goal?' / '+goal:'')+' 集':avail
    const sub=[status,lib?watched:''].filter(Boolean).join(' · ')
    return '<button type="button" class="sCard" data-open="'+v.id+'" '+(v===x?'aria-current="true" disabled':'')+' title="'+esc(v.n)+'"><span><b>'+esc(seasonTitle(v))+'</b><small>'+esc(v.year)+'</small></span><strong>'+esc(v.n)+'</strong><small>'+esc(sub)+'</small></button>'
   }
   return '<button class="sCard" data-open="'+v.id+'" '+(v===x?'aria-current="true" disabled':'')+' title="'+esc(v.n)+'"><span><b>'+esc(seasonTitle(v))+'</b><small>'+esc(v.year)+'</small></span><strong>'+esc(avail)+'</strong><small>'+esc(lib?'入库 '+have+' · '+watched:v.discovered?'网盘补录':'查看详情')+'</small></button>'
  }).join('')
  const eligible=personal.plan?.(arr)||[]
- const note=x.coverage?.length?'<div class="sFoot"><span>'+esc(x.discovered?'自动补录 · ':'')+esc(x.shareCount)+' 个分享 · '+(x.seasonNo?'片源第 '+esc(ranges(x.coverage))+' 集':'已定位片源')+(x.infoOnly?' · 仅展示资料':'')+'</span></div>':''
+ const note=x.coverage?.length?'<div class="sFoot"><span>'+esc(x.manualConfirmed?'手动收录 · ':x.discovered?'自动补录 · ':'')+esc(x.shareCount)+' 个分享 · '+(x.seasonNo?'片源第 '+esc(ranges(x.coverage))+' 集':'已定位片源')+(x.infoOnly?' · 仅展示资料':'')+'</span></div>':''
  const html='<header><b>'+icon('library')+' 系列作品 <small>'+arr.length+'</small></b>'+(!x.verifiedExtra&&eligible.length>1?'<button type="button" class="textbtn" data-batch="'+x.id+'">'+(mixed?'补齐正片':'补齐系列')+'</button>':'')+'<button type="button" class="textbtn" data-discover="true">系列发现 '+icon('right')+'</button></header><div class="sCards'+(mixed?' sMix':'')+'">'+lines+'</div>'+note
  if(el.lastRender===html)return
  el.lastRender=html;el.innerHTML=html
@@ -948,9 +1255,11 @@ function open(id,restore=false){
  cur=byid.get(id);if(!cur)return
  const x=cur
  if(!restore){historyIds=[id,...historyIds.filter(k=>k!==id)].slice(0,150);activity.enqueue('visit',id)}
- const facts=[x.year,x.kind,x.ep&&x.kind!=='剧场版'?x.ep+' 集':'',statuses[x.st]].filter(Boolean)
+ const facts=[x.year,x.kind,x.ep&&x.kind!=='剧场版'?(x.manualEpisodes?.length||x.ep)+' 集':'',statuses[x.st]].filter(Boolean)
  $('detail').innerHTML='<div class="profile">'+(x.poster&&!masked(x)?'<img class="glow" alt="" aria-hidden="true" src="'+art(x.poster)+'">':'')+'<div id="profileArt">'+cover(x,false)+(masked(x)?'<button id="unmask" class="textbtn" style="margin:9px 0">'+(revealed.has(x.id)?'收起封面':'显示封面')+'</button>':'')+'</div><div><h2 id="dialogName">'+esc(x.n)+'</h2><div class="jname">'+esc(x.j===x.n?x.alt[0]:x.j)+'</div><div class="facts">'+facts.map(esc).join('<span class="sep"></span>')+'</div><div class="infotags">'+x.genres.map(g=>'<span>'+esc(g)+'</span>').join('')+(x.lvl===2?'<span class="risk">成人相关</span>':x.wt===1?'<span>福利候选</span>':x.wt===3?'<span>强佐证</span>':'')+'</div><div class="numline"><span class="num">'+icon('star')+score(x)+'</span><small>综合分 · 可信度'+grade(x.c)+'</small>'+fav(id,'btn primary',true)+'</div></div></div><div class="tabline">'+['概览与评分','角色资料 '+x.cast.length,'AI 标签 '+x.labels.length].map((t,i)=>'<button data-tab="'+i+'">'+t+'</button>').join('')+'</div><div id="section" class="section"></div>'
- tabBody(0);personal.profile(x);seasons(x);addReviewTab(x);present()
+ tabBody(0);personal.profile(x);seasons(x);addReviewTab(x)
+ if(x.manualConfirmed)$('detail').querySelector('.profile').insertAdjacentHTML('afterend','<button type="button" class="reviewTip" data-confirmed="'+x.id+'"><b>手动收录</b><span>'+(x.manualUnavailable?'片源不可用 · ':'')+'查看文件与撤销</span>'+icon('right')+'</button>')
+ present()
 }
 function about(){
  cur=null;const m=D.metrics
@@ -1040,7 +1349,8 @@ if(window.FANYU_MANAGED){
   }).catch(()=>{})
 }
 const personal=window.createShelfTools({$,esc,art,icon,byid,items,render,show:open,present,toast,activity,navigate,getSection:()=>section,refreshDiscovery,refreshSeries:x=>seasons(x,true)})
-if(discovery.status||discItems.length||discovery.review?.length||window.FANYU_MANAGED){
+mountReviewManager()
+if(discovery.manualCount||discovery.status||discItems.length||discovery.review?.length||window.FANYU_MANAGED){
  const entry=document.createElement('button');entry.id='scanEntry';entry.dataset.discover='true'
  entry.innerHTML=icon('library')+'系列发现'
  $('total').after(entry)

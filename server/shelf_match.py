@@ -56,6 +56,18 @@ def catalog():
         x["end"] = None
         x["candidates"] = sources[id]
         x["names"] = {norm(n) for n in [x["n"], x["j"], *x["alt"]] if norm(n)}
+        if x.get("manualConfirmed"):
+            x.update(
+                movie=x["fmt"] == "MOVIE",
+                sn=x["seasonNo"],
+                season=x["seasonNo"],
+                first=1,
+                end=x["ep"],
+                sourceSn=0,
+                tid=None,
+                names=set(),
+            )
+            continue
         if not x["movie"] and x["tid"]:
             cf = DATA / "anime-meta/cache" / ("tv_" + x["tid"] + ".json")
             info = read(cf) if cf.is_file() else {}
@@ -153,14 +165,32 @@ def mapped(idx, movies, series, episodes, player=None):
                 parts=parts,
             )
 
+    manual = {}
+    for key, row in idx.items():
+        if row.get("manualConfirmed"):
+            from shelf_jobs import manual_folder
+
+            manual[manual_folder(row)] = (key, row)
+
+    def exact(item, is_movie):
+        path = Path(item.get("Path") or "")
+        folder = path.parent.name if is_movie else path.name
+        hit = manual.get(folder)
+        if hit and hit[1]["movie"] == is_movie:
+            return [hit]
+        if re.search(r"\[Fanyu-[a-f0-9]{16}\]$", folder):
+            return []
+        return None
+
     for v in movies:
         if v.get("IsVirtualItem"):
             continue
         done, start, day = user(v)
         name = v["Name"]
         year = str(v.get("ProductionYear") or "")
-        rows = bymovie[provider(v)]
-        if not rows and not provider(v):
+        specific = exact(v, True)
+        rows = bymovie[provider(v)] if specific is None else specific
+        if specific is None and not rows and not provider(v):
             stripped = re.sub(r"^\d{4}\.\d{1,2}\s*", "", name)
             rows = [
                 (k, x)
@@ -192,12 +222,15 @@ def mapped(idx, movies, series, episodes, player=None):
             titles[v.get("SeriesId"), sn, n] = (v.get("Name") or "")[:100]
             pos = (v.get("UserData") or {}).get("PlaybackPositionTicks") or 0
             if pos and v.get("RunTimeTicks"):
-                resume[v.get("SeriesId"), sn, n] = min(99, max(1, int(pos * 100 / v["RunTimeTicks"])))
+                resume[v.get("SeriesId"), sn, n] = min(
+                    99, max(1, int(pos * 100 / v["RunTimeTicks"]))
+                )
             a, b, c = group.get(n, (False, False, ""))
             group[n] = (a or done, b or start, max(c, day))
     for v in series:
-        candidates = byshow[provider(v)]
-        if not candidates:
+        specific = exact(v, False)
+        candidates = byshow[provider(v)] if specific is None else specific
+        if specific is None and not candidates:
             candidates = [
                 (k, x)
                 for k, x in idx.items()
@@ -208,13 +241,22 @@ def mapped(idx, movies, series, episodes, player=None):
             if len(candidates) != 1:
                 continue
         for k, x in candidates:
-            if x.get("infoOnly") and x["fmt"] in ("SPECIAL", "OVA"):
+            if (
+                x.get("infoOnly")
+                and not x.get("manualConfirmed")
+                and x["fmt"] in ("SPECIAL", "OVA")
+            ):
                 continue
             sid = v["Id"]
             sn = x["sn"]
             first = x["first"]
             last = x["end"]
-            if sn == 0 and first == 1 and not re.search(r"/episode/1$", x["ids"][3] or ""):
+            if (
+                sn == 0
+                and first == 1
+                and not x.get("manualConfirmed")
+                and not re.search(r"/episode/1$", x["ids"][3] or "")
+            ):
                 continue
             if sn == 1 and first > 1 and x["season"] > 1 and eps.get((sid, x["season"])):
                 if any(o["sn"] == x["season"] and o["id"] != x["id"] for _, o in candidates):
@@ -248,6 +290,8 @@ def mapped(idx, movies, series, episodes, player=None):
                 first = x["first"]
                 last = first + (x["ep"] or 10000) - 1
             rows = {n: v for n, v in group.items() if first <= n <= (last or 100000)}
+            if x.get("manualConfirmed"):
+                rows = {n: v for n, v in rows.items() if n in x["manualEpisodes"]}
             if not rows:
                 continue
             count = sum(d for d, s, t in rows.values())
@@ -265,6 +309,9 @@ def mapped(idx, movies, series, episodes, player=None):
                     or (x["st"] not in ("RELEASING", "NOT_YET_RELEASED") and bool(x["ep"]))
                 )
             )
+            if x.get("manualConfirmed"):
+                expected = len(x["manualEpisodes"])
+                complete = count == expected
             epRows = [
                 [
                     n - first + 1,
@@ -298,7 +345,10 @@ def mapped(idx, movies, series, episodes, player=None):
         if v["Id"] in matched:
             continue
         group = [
-            r for (sid, sn), season in eps.items() if sid == v["Id"] and sn > 0 for r in season.values()
+            r
+            for (sid, sn), season in eps.items()
+            if sid == v["Id"] and sn > 0
+            for r in season.values()
         ]
         if not group:
             continue
