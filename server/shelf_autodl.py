@@ -100,7 +100,7 @@ def run(ctl, a):
     try:
         flags = ctl.parse_flags(a)
         mode = flags.get("shelf-mode")
-        if mode == "preview":
+        if mode in ("preview", "speed"):
             code = execute(ctl, a, film_choice)
         else:
             with (PR / "quark.lock").open("a") as lock:

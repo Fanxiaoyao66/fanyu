@@ -30,7 +30,9 @@ Keep `/data` private. Integration credentials are stored locally in plaintext. U
 
 ### OVAs, specials and films
 
-Use **查看版本** to compare individual files for an episode or film. Automatic selection favors resolution first, including cropped 4K. Fanyu recognizes romanized release titles, HDR and Dolby Vision tags, and can match external subtitles within a release. Choosing a specific file disables fallback to a different encode.
+Use **查看版本** to compare individual files for an episode or film. Automatic selection favors resolution first, including cropped 4K. Fanyu recognizes romanized release titles, HDR and Dolby Vision tags, and can match external subtitles within a release.
+
+Choose **测速** to sample one version on the NAS. Quark may save a copy to your account. Fanyu removes local test data and caches the result for ten minutes. Speed never changes the quality ranking. After 30 seconds below 5 MB/s, Fanyu shows a warning. Switching requires confirmation and restarts only that file. From the download list, cancel a single episode or the remaining batch and keep completed files.
 
 Administrators can enable the [media recycle bin](SETUP.md#媒体回收站) under **下载与存储**. Use **管理分集** beside the episode list heading to review an episode and its subtitles before moving them to the bin. Movie downloads can reuse folders with artwork, metadata, subtitles or recycled files. Fanyu checks again before saving to avoid overwriting an existing video.
 

@@ -300,6 +300,7 @@ button.markBtn:hover{border-color:var(--accent)}
 @media(min-width:561px) and (max-width:799px){.epGrid{grid-template-columns:repeat(8,minmax(0,1fr))}}
 @media(max-width:380px){.epGrid{grid-template-columns:repeat(5,minmax(0,1fr))}}
 #liveTransfer{position:fixed;z-index:20;bottom:max(18px,env(safe-area-inset-bottom));right:max(16px,calc((100vw - 1360px)/2));display:flex;align-items:center;gap:10px;overflow:hidden;background:var(--glass);-webkit-backdrop-filter:saturate(1.6) blur(16px);backdrop-filter:saturate(1.6) blur(16px);border:1px solid var(--line);border-radius:16px;box-shadow:var(--lift);padding:12px 17px 15px;font-size:13px;max-width:calc(100vw - 32px)}
+body:has(#mineTabs [data-mine=jobs][aria-current=page]) #liveTransfer{display:none}
 #liveTransfer:hover{transform:translateY(-2px);color:inherit}
 #liveTransfer span{min-width:0;max-width:180px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 #liveTransfer b,#liveTransfer svg{color:var(--main);white-space:nowrap;flex-shrink:0}
@@ -313,6 +314,18 @@ button.markBtn:hover{border-color:var(--accent)}
 .unitRow .dlHeader{font-size:13px}.unitQueue{display:flex;flex-wrap:wrap;gap:6px}
 .unitQueue button{font-size:12px;padding:6px 10px;border-radius:999px;color:var(--main);background:var(--tint)}
 #personal .unitJobs small.actionError{color:var(--warn)}
+.dlLive .taskControls{display:inline-flex;align-items:center;justify-content:flex-end;gap:12px;margin-left:auto;flex-wrap:wrap}
+.dlLive .taskControls :is(strong,b){font-size:13px;color:var(--main);font-variant-numeric:tabular-nums}
+.dlLive .stopTask{display:inline-flex;align-items:center;justify-content:center;background:var(--subtle);color:var(--dim);font-weight:600;font-size:12px;min-height:32px;line-height:1.35;border-radius:9px;padding:6px 12px;white-space:nowrap;border:1px solid var(--line)}
+.dlLive .stopTask:not(:disabled):is(:hover,:focus-visible){color:light-dark(#b52640,#ff9caa);background:color-mix(in srgb,#bd2741 10%,var(--paper));border-color:currentColor}
+.dlLive .stopTask:disabled{opacity:.5;cursor:progress}
+.dlLive .unitQueue .stopQueued{color:var(--main);background:var(--tint);border:1px solid transparent;border-radius:100px}
+.unitQueue>span,.stoppedTask strong{font-size:13px;color:var(--dim)}
+@media(max-width:560px){
+ .dlLive .taskControls{gap:7px}
+ .dlLive .stopTask{padding:6px 9px}
+ .dlLive .unitRow .dlHeader{row-gap:5px}
+}
 
 /* Source availability, fallback links and opt-in monitoring. */
 .srcBox{margin:10px 0 4px;display:grid;gap:7px;min-width:0;font-size:13px}
@@ -485,10 +498,33 @@ button.markBtn:hover{border-color:var(--accent)}
 .mdCheck{cursor:pointer;align-items:flex-start}
 #mediaDesk input{flex:none;accent-color:var(--main);width:17px;height:17px;margin:2px 0}
 #mediaDesk select{font:inherit;width:auto;min-width:0;flex:1;padding:8px 12px;border:1px solid var(--line);border-radius:9px;color:var(--fg);background-color:var(--paper)}
-.mdChoice{display:flex;align-items:flex-start;gap:12px;padding:15px;border-radius:13px;border:1px solid var(--line);cursor:pointer}
-.mdChoice+.mdChoice{margin-top:10px}
-.mdChoice:hover{border-color:var(--main)}
-.mdChoice:has(input:checked){border-color:var(--main);background:color-mix(in srgb,var(--tint) 48%,transparent)}
+/* A speed test is a separate control, outside the version radio label. */
+.mdVersion{border:1px solid var(--line);border-radius:13px;overflow:hidden}
+.mdVersion+.mdVersion{margin-top:12px}
+.mdChoice{display:flex;align-items:flex-start;gap:12px;padding:15px;cursor:pointer}
+.mdChoice:has(input:disabled){cursor:default}
+.mdVersion:has(.mdChoice:hover input:enabled),.mdVersion:focus-within{border-color:var(--main)}
+.mdVersion:has(input:checked){border-color:var(--main);background:color-mix(in srgb,var(--tint) 48%,transparent)}
+.mdVersion.currentFile{border-color:var(--main);background:color-mix(in srgb,var(--tint) 28%,transparent)}
+#mediaDesk .mdTop .mdCurrent{background:var(--main);color:var(--paper)}
+#mediaDesk .mdCurrent[hidden]{display:none}
+#mediaDesk .mdProbe,.transferLine{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#mediaDesk .mdProbe{padding:9px 14px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--subtle) 44%,transparent)}
+#mediaDesk .mdProbe small{margin:0;line-height:1.6;min-width:0;font-variant-numeric:tabular-nums}
+#mediaDesk .mdProbe .tested{color:var(--main);font-weight:600}
+#mediaDesk .mdTestError{color:var(--warn)}
+#mediaDesk .mdProbe button{background:var(--paper);border:1px solid var(--line);color:var(--main);font-size:12px;padding:7px 14px;min-height:32px}
+.transferLine{padding:9px 11px;background:var(--subtle);border-radius:10px;margin-top:10px;font-size:12px}
+.transferLine.isSlow{background:var(--wash);color:var(--warn)}
+.transferLine .textbtn{display:inline-flex;gap:3px;align-items:center;flex:none;color:var(--main);white-space:nowrap;font-size:12px;min-height:32px;padding:4px 9px;background:var(--paper);border:1px solid var(--line);border-radius:8px}
+.transferLine .textbtn svg.icon{height:14px;width:14px}
+.transferLine small{font-variant-numeric:tabular-nums;line-height:1.5}
+@media(max-width:560px){
+ .transferLine{gap:6px;padding:8px 9px;flex-wrap:wrap}
+ .transferLine>div{flex:1 1 130px}
+ .transferLine .textbtn{padding:5px 7px;margin-left:auto}
+ #mediaDesk .mdProbe{padding:9px 11px;gap:9px}
+}
 .mdChoice>span{flex:1;min-width:0}
 .mdTop,.mdTags{flex-wrap:wrap;gap:6px}
 .mdTop strong{font-size:14px;font-weight:630}

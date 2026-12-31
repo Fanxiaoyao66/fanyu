@@ -152,8 +152,13 @@ class SourceWatches:
         if j.get("sourceRetry") and not w:
             return
         bad = set(v.get("absent", []))
-        # A transport problem must not download the same package endlessly.
-        bad.update(n for n in v.get("failed", []) if str(n) in v.get("signatures", {}))
+        failed = set(v.get("failed", []))
+        if failed:
+            self.current["jobs"][k]["auto"] = False
+            if w:
+                w["episodes"] = sorted(set(w["episodes"]) - failed)
+                if not w["episodes"]:
+                    self.current["waiting"].pop(k, None)
         if bad and j["stage"] in ("partial", "failed", "nosource", "expired", "unavailable"):
             self.arm(k, bad, v.get("signatures", {}), j)
         if w and v.get("done"):

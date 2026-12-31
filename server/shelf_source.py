@@ -37,7 +37,7 @@ def qapi(*a, body=None, timeout=150):
     return json.loads(r.stdout)
 
 
-def inspect_link(link, ttl=2700):
+def inspect_link(link, ttl=2700, run=""):
     if not share(public_part(link)):
         raise ValueError("未知链接")
     key = hashlib.sha256(link.encode()).hexdigest()
@@ -57,6 +57,10 @@ def inspect_link(link, ttl=2700):
         data = cached()
         if data is not None:
             return data
+        if run:
+            from shelf_cancel import check
+
+            check(run)
         j = qapi("probe", link, "--readonly")
         if j.get("error") and re.search(
             r"失效|过期|已取消|已删除|不存在|违规|禁止访问|expired|deleted|not found",
@@ -168,7 +172,7 @@ def verified_videos(d, proof, quality, group, episodes=(1,), manual=False):
     return dict(output)
 
 
-def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None):
+def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None, run=""):
     manual = x.get("manualConfirmed") is True
     verified = manual or x.get("verifiedExtra") is True
     episodes = x.get("manualEpisodes", []) if manual else (1,)
@@ -179,13 +183,17 @@ def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None):
         ]
 
     def inspect(row):
+        if run:
+            from shelf_cancel import check
+
+            check(run)
         url, extra = row
         try:
             ensure_allowed(x["n"], x.get("season") if not x["movie"] else None, public_part(url))
         except ValueError:
             return {}, "blocked"
         try:
-            d = inspect_link(url, ttl)
+            d = inspect_link(url, ttl, run=run)
         except ShareExpired:
             return {}, "expired"
         except Exception:

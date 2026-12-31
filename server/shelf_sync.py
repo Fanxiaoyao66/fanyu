@@ -3,6 +3,7 @@
 import time, threading, socketserver, secrets, signal, os, json, hashlib, tempfile, contextlib, subprocess
 from shelf_episodes import *
 from shelf_transfer import BASE
+import shelf_cancel as stops
 from shelf_jf import Client
 from shelf_index import status as inventory_status
 from settings import JELLYFIN, MEDIA_MANAGE
@@ -57,7 +58,8 @@ class State(SourceWatches):
         self.busy = False
         self.error = "正在连接 Jellyfin" if JELLYFIN else ""
         self.lastAttempt = 0
-        for j in self.current["jobs"].values():
+        for k, j in self.current["jobs"].items():
+            self.recover_cancelled(k, j)
             if "parts" in j:
                 for p in self.members(j):
                     if p["stage"] == "running":
@@ -189,10 +191,10 @@ class State(SourceWatches):
         if stage not in ("queued", "running"):
             j["ended"] = max([p.get("ended", 0) for p in rows] or [ts()])
 
-    def part_progress(self, k, j):
+    def part_progress(self, k, j, private=False):
         if "final" in j:
             return j["final"]
-        if j["stage"] in ("queued", "cancelled"):
+        if j["stage"] == "queued":
             return {}
         try:
             path = k + (".e%d" % j["ep"] if j.get("single") else "") + ".json"
@@ -201,6 +203,9 @@ class State(SourceWatches):
                 return {}
             if ts() - v["updated"] > 4 or j["stage"] != "running":
                 v.update(rate=0, connections=0)
+            if private:
+                return v
+            v["transfers"] = stops.live_transfers(v, j)
             return {
                 t: v[t]
                 for t in (
@@ -221,6 +226,7 @@ class State(SourceWatches):
                     "unpacked",
                     "signatures",
                     "files",
+                    "transfers",
                 )
                 if t in v
             }
@@ -247,8 +253,10 @@ class State(SourceWatches):
             stage = p["stage"]
             ep = p["ep"]
             if stage == "cancelled":
+                out["items"].append(dict(ep=ep, stage=stage, phase=stage))
                 continue
             v = self.part_progress(k, p)
+            out.setdefault("transfers", []).extend(v.get("transfers", []))
             out["goal"].append(ep)
             unit = dict(
                 ep=ep,
@@ -258,6 +266,7 @@ class State(SourceWatches):
                 unpacked=ep in v.get("unpacked", []),
                 issue=v.get("issues", {}).get(str(ep)),
             )
+            unit.update(self.cancellation_state(p))
             for t in ("rate", "connections", "bytes", "total"):
                 unit[t] = v.get(t, 0)
                 if stage == "running":
@@ -539,6 +548,8 @@ class State(SourceWatches):
         self.ready.notify_all()
 
     def do(self, k, job):
+        if job.get("cancelling"):
+            return "cancelled"
         if self.error or not self.info["time"]:
             if not self.scan():
                 return "unavailable"
@@ -636,36 +647,95 @@ class State(SourceWatches):
                 print("job", type(e).__name__, flush=True)
                 status = "failed"
             with self.ready:
+                stopping = p.pop("cancelling", False) or status == "cancelled"
+                if stopping and status not in ("stored", "owned", "library", "current"):
+                    status = "cancelled"
                 p.update(stage=status, time=ts(), ended=ts())
                 v = self.part_progress(k, p)
-                if p.get("single"):
+                if status == "cancelled":
+                    v.update(stage=status, active=[], failed=[], rate=0, connections=0)
+                if p.get("single") or status == "cancelled":
                     p["final"] = v
-                self.after_source_job(k, p, v)
+                if not stopping:
+                    self.after_source_job(k, p, v)
                 if v.get("started"):
                     p["startup"] = max(0, v["started"] - p.get("submitted", v["started"]))
                 self.summarize(self.current["jobs"][k])
                 self.save()
+                if stopping:
+                    with contextlib.suppress(OSError):
+                        stops.clear(p["run"])
                 self.ready.notify_all()
-                if status in ("stored", "partial") and v.get("done"):
+                if status in ("stored", "partial", "cancelled") and v.get("done"):
                     self.imports.append((k, v))
                 self.pending.set()
 
-    def cancel(self, k, req):
-        j = self.current["jobs"].get(k, {})
+    def cancellation_state(self, j):
+        if j["stage"] not in ("queued", "running") or not j.get("run"):
+            return {}
+        active = [p for p in self.members(j) if p["stage"] in ("queued", "running")]
+        if active and all(p.get("cancelling") for p in active):
+            return {"cancelling": True}
+        return {"cancelId": j["run"]}
+
+    def stop_retries(self, k, j, part):
+        # A pending wait must not immediately submit the episode we just stopped.
+        j["auto"] = part["auto"] = False
+        waits = self.current.get("waiting", {})
+        wait = waits.get(k)
+        if not wait:
+            return
         if "parts" in j:
-            ep = req.get("ep")
-            if type(ep) != int or str(ep) not in j["parts"]:
-                raise Reject("请指定要撤回的集数")
-            p = j["parts"][str(ep)]
-        else:
-            if req.get("ep"):
-                raise Reject("任务已更新，请刷新")
-            p = j
-        if p.get("stage") != "queued":
-            raise Reject("任务已开始，无法从队列撤回")
-        p.update(stage="cancelled", time=ts())
-        if p is j:
-            j["auto"] = False
+            ep = part["ep"]
+            wait["episodes"] = [n for n in wait["episodes"] if n != ep]
+            wait.get("tried", {}).pop(str(ep), None)
+            if not wait["episodes"]:
+                waits.pop(k, None)
+        elif wait.get("auto"):
+            wait.update(paused=True, status="paused")
+
+    def recover_cancelled(self, k, j):
+        # Even a restart between the marker write and saving personal.json must
+        # never requeue a stopped transfer. Other outstanding episodes can resume.
+        for part in self.members(j):
+            if part["stage"] not in ("running", "queued"):
+                continue
+            if not part.pop("cancelling", False) and not stops.requested(part.get("run")):
+                continue
+            self.stop_retries(k, j, part)
+            part.update(stage="cancelled", time=ts(), ended=ts())
+
+    def cancel(self, k, req):
+        j = self.current["jobs"].get(k)
+        if not j:
+            raise Reject("未找到下载任务，请刷新")
+        target = j
+        if "ep" in req:
+            ep = req["ep"]
+            if type(ep) is not int or str(ep) not in j.get("parts", {}):
+                raise Reject("分集任务已更新，请刷新")
+            target = j["parts"][str(ep)]
+        # Older pages could only withdraw one queued item. Never let a stale
+        # click stop a replacement download or an expanded episode group.
+        legacy = "cancelId" not in req and "parts" not in target and target["stage"] == "queued"
+        if not legacy and (not target.get("run") or req.get("cancelId") != target["run"]):
+            raise Reject("下载任务已更新，请刷新后重新选择")
+        active = [p for p in self.members(target) if p["stage"] in ("queued", "running")]
+        if not active:
+            raise Reject("任务已结束，已入库的文件会保留")
+        for part in active:
+            if part.get("cancelling"):
+                continue
+            if part["stage"] == "running":
+                try:
+                    stops.request(part["run"])
+                except (OSError, ValueError, KeyError):
+                    raise Reject("暂时无法停止传输，请刷新后重试") from None
+                # Keep this slot occupied until the worker has exited.
+                part["cancelling"] = True
+            else:
+                part.update(stage="cancelled", time=ts(), ended=ts())
+            self.stop_retries(k, j, part)
         self.summarize(j)
         self.ready.notify_all()
 
@@ -679,9 +749,11 @@ class State(SourceWatches):
         act = req.get("action")
         if self.restarting:
             raise Reject("设置正在应用")
-        if act == "versions":
+        if act in ("versions", "speedStatus"):
+            import shelf_probe
+
             with self.mutex:
-                return 200, {"items": self.versions(req.get("id"), req.get("ep"))}
+                return 200, shelf_probe.action(self, req)
         if act in (
             "mediaPreview",
             "mediaTrash",
@@ -717,7 +789,14 @@ class State(SourceWatches):
             if act in ("quarkOpen", "quarkPoll"):
                 return 200, mgr.quark.poll(start=act == "quarkOpen")
             qauth = mgr.quark.status(force=act == "sync")
-            if qauth["incident"] and act in ("preview", "episode", "repair", "download"):
+            if qauth["incident"] and act in (
+                "preview",
+                "episode",
+                "repair",
+                "download",
+                "speedTest",
+                "switchVersion",
+            ):
                 return 409, dict(error="夸克登录已过期，请扫码恢复", quark=qauth)
         if act == "picks" and mgr:
             return 200, mgr.jobs.picks()
@@ -726,6 +805,10 @@ class State(SourceWatches):
         with self.mutex:
             if self.restarting:
                 raise Reject("设置正在应用")
+            if act in ("speedTest", "switchVersion"):
+                import shelf_probe
+
+                return 200, shelf_probe.action(self, req)
             if act == "activity":
                 return 200, self.activity.handle(req, self.idx)
             if act == "sync":
@@ -787,6 +870,7 @@ class State(SourceWatches):
                     )
                     if t in j
                 }
+                jobs[k].update(self.cancellation_state(j))
                 if re.fullmatch(r"[0-9]{1,9}", k):
                     jobs[k]["progress"] = {
                         a: v for a, v in self.progress(k, j).items() if a != "signatures"

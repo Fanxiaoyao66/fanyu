@@ -255,25 +255,40 @@ def valid_text(data, ext):
     return bool(re.search(rf"(?m)^[ \t]*{clock}[ \t]*-->[ \t]*{clock}[^\r\n]*\r?\n[ \t]*\S", text))
 
 
-def attach(x, published, qapi, addsub):
+def attach(x, published, qapi, addsub, run=""):
+    if run:
+        from shelf_cancel import Cancelled, check
+    else:
+        Cancelled = ()
+
+        def check(_):
+            pass
+
+    check(run)
     from shelf_source import inspect_link
     import shelf_transfer as tr
 
     probes = {}
     groups = defaultdict(list)
     for path, v in published.values():
+        check(run)
         link = v["link"]
         try:
             if link not in probes:
                 probes[link] = inspect_link(link)
+            check(run)
             selected = choose(x, v, probes[link])
             if selected:
                 sub, tag = selected
                 groups[link, sub["folder"]].append((path, sub, tag))
+        except Cancelled:
+            raise
         except Exception:
+            check(run)
             tr.metric(dict(kind="subtitles", ok=False))
     for (link, folder), entries in groups.items():
         for i in range(0, len(entries), 16):
+            check(run)
             chunk = entries[i : i + 16]
             try:
                 batch = {
@@ -285,10 +300,14 @@ def attach(x, published, qapi, addsub):
                         purpose="subtitle", link=link, folder=folder, files=list(batch.values())
                     ),
                 )
+            except Cancelled:
+                raise
             except Exception:
+                check(run)
                 tr.metric(dict(kind="subtitles", ok=False))
                 continue
             for path, sub, tag in chunk:
+                check(run)
                 try:
                     item = saved[str(sub["fid"])]
                     if item["size"] != sub["size"]:
@@ -297,6 +316,7 @@ def attach(x, published, qapi, addsub):
                     if not re.fullmatch("[a-zA-Z0-9_-]+", fid):
                         continue
                     urls = qapi("urls", fid, timeout=55)
+                    check(run)
                     url = urls["urls"][fid]
                     parsed = urlsplit(url)
                     if (
@@ -314,6 +334,11 @@ def attach(x, published, qapi, addsub):
                         size=sub["size"],
                         lang=tag,
                     )
-                    tr.metric(dict(kind="subtitles", ok=bool(addsub(track, path))))
+                    ok = addsub(track, path, run=run) if run else addsub(track, path)
+                    tr.metric(dict(kind="subtitles", ok=bool(ok)))
+                except Cancelled:
+                    raise
                 except Exception:
+                    check(run)
                     tr.metric(dict(kind="subtitles", ok=False))
+    check(run)

@@ -34,14 +34,42 @@ class Meter:
                     if self.last - t < 4:
                         r += rate
                         n += con
+            if stage == "cancelled":
+                active = []
+                r = n = 0
             self.v.update(updated=int(time.time()), bytes=b, rate=r, connections=n, active=active)
             tr.atomic(self.path, self.v, True)
 
+    def select(self, ep, version, choices, switching):
+        with self.mutex:
+            self.v.setdefault("liveVersions", {})[str(ep)] = dict(
+                versionId=version,
+                choices=choices,
+                canSwitch=False,
+                switching=switching,
+                stamp=int(time.time()),
+            )
+            self.out()
+
     def tick(self, ep):
+        from shelf_slow import SlowSpeed
+
+        speed = SlowSpeed()
+
         def cb(b, t, r, n):
             with self.mutex:
-                self.parts[ep] = (b, r, n, time.monotonic())
-                if time.monotonic() - self.last > 0.42 or b == t:
+                now = time.monotonic()
+                self.parts[ep] = (b, r, n, now)
+                row = self.v.get("liveVersions", {}).get(str(ep))
+                if row is not None:
+                    row.update(
+                        **speed.tick(b, t, r, now),
+                        stamp=int(time.time()),
+                        rate=r,
+                        switching=False,
+                        canSwitch=len(row["choices"]) > 1 and b < t,
+                    )
+                if now - self.last > 0.42 or b == t:
                     self.out(
                         "verifying"
                         if b == t and not any(v[1] for v in self.parts.values())
@@ -49,6 +77,15 @@ class Meter:
                     )
 
         return cb
+
+    def close_file(self, ep):
+        # Run inside the same lock as switch admission. A late click cannot interrupt
+        # validation, extraction, publication or the next episode.
+        with self.mutex:
+            row = self.v.get("liveVersions", {}).get(str(ep))
+            if row:
+                row.update(canSwitch=False, switching=False, slow=False, rate=0)
+                self.out()
 
     def finish(self, ep, ok):
         with self.mutex:
@@ -64,18 +101,20 @@ def make(path):
         raise ValueError("directory")
 
 
-def run_7z(cmd, password, output, limit, timeout):
+def run_7z(cmd, password, output, limit, timeout, run=""):
     import resource
 
+    tr.checkpoint(run)
     with subprocess.Popen(
         cmd, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.DEVNULL
     ) as proc:
-        try:
-            resource.prlimit(proc.pid, resource.RLIMIT_FSIZE, (limit, limit))
-            proc.communicate((password + "\n").encode(), timeout=timeout)
-        except Exception:
-            proc.kill()
-            raise
+        with tr.watching(proc, run):
+            try:
+                resource.prlimit(proc.pid, resource.RLIMIT_FSIZE, (limit, limit))
+                proc.communicate((password + "\n").encode(), timeout=timeout)
+            except Exception:
+                tr.stop_child(proc)
+                raise
     return proc.returncode == 0
 
 
@@ -129,21 +168,22 @@ def manual_member(listing):
     return video
 
 
-def extract(arc, out, v, pws, manual=False):
+def extract(arc, out, v, pws, manual=False, run=""):
     # Never execute self-extracting files or trust internal filenames as output paths.
     for pw in [""] + [
         s for s in pws[:6] if isinstance(s, str) and s and len(s) < 120 and "\n" not in s
     ]:
+        tr.checkpoint(run)
         cmd = ["7z", "l", "-slt", "-ba", str(arc)]
         if manual:
             # A malicious archive may have an enormous directory even when its file is small.
             with tempfile.TemporaryFile(dir=arc.parent) as listing:
-                if not run_7z(cmd, pw, listing, 2 * 1024**2, 45):
+                if not run_7z(cmd, pw, listing, 2 * 1024**2, 45, run=run):
                     continue
                 listing.seek(0)
                 item = manual_member(listing.read(2 * 1024**2 + 1))
         else:
-            r = subprocess.run(cmd, input=(pw + "\n").encode(), capture_output=True, timeout=45)
+            r = tr.capture(cmd, 45, run, (pw + "\n").encode())
             if r.returncode:
                 continue
             items = []
@@ -176,16 +216,20 @@ def extract(arc, out, v, pws, manual=False):
             raise ValueError("archive member")
         opts = ["7z", "x", "-so", "-spd", "-y", str(arc), "--", nm]
         with out.open("xb") as f:
-            ok = run_7z(opts, pw, f, size, 450)
+            ok = run_7z(opts, pw, f, size, 450, run=run)
             f.flush()
             os.fsync(f.fileno())
-        if ok and tr.valid(out, size, video=True):
+        if ok and tr.valid(out, size, video=True, run=run):
             return Path(nm).suffix.lower()
         out.unlink(missing_ok=True)
     raise ValueError("archive")
 
 
-def addsub(sub, path):
+def addsub(sub, path, run=""):
+    if run:
+        from shelf_cancel import check, publishing
+
+        check(run)
     ext = sub.get("ext", "")
     if ext not in ("ass", "srt", "ssa", "sub", "vtt") or not sub.get("url", "").startswith(
         "https://"
@@ -207,7 +251,20 @@ def addsub(sub, path):
     from shelf_subtitles import valid_text
 
     with urllib.request.urlopen(req, timeout=35) as r:
-        data = r.read(16 * 1024**2)
+        if run:
+            chunks = []
+            remaining = 16 * 1024**2
+            while remaining:
+                check(run)
+                block = r.read(min(remaining, 128 * 1024))
+                if not block:
+                    break
+                chunks.append(block)
+                remaining -= len(block)
+            check(run)
+            data = b"".join(chunks)
+        else:
+            data = r.read(16 * 1024**2)
         if r.status != 200 or len(data) != sub.get("size") or not valid_text(data, ext):
             return False
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, suffix=".part") as f:
@@ -215,7 +272,8 @@ def addsub(sub, path):
     tmp = Path(f.name)
     try:
         tmp.chmod(0o644)
-        tr.publish(tmp, dest)
+        with publishing(run) if run else contextlib.nullcontext():
+            tr.publish(tmp, dest)
     finally:
         tmp.unlink(missing_ok=True)
     return True
@@ -278,6 +336,27 @@ def movie_conflict(folder):
 
 
 def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
+    from shelf_cancel import Cancelled, check, requested
+
+    run = m.v["run"]
+    try:
+        check(run)
+        result = _transfer(ctl, x, l, mode, specific, pref, m, film_choice, version)
+        check(run)
+        return result
+    except Cancelled:
+        pass
+    except Exception:
+        if not requested(run):
+            raise
+    m.out("cancelled")
+    return "cancelled"
+
+
+def _transfer(ctl, x, l, mode, specific, pref, m, film_choice, version):
+    from shelf_cancel import Cancelled, check, requested, publishing
+
+    run = m.v["run"]
     _, name, sn, off, path = layout(x, l)
     movie = sn is None
     if movie:
@@ -290,7 +369,9 @@ def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
             return "owned"
         if status != "ready":
             return "unsafe_directory"
-    pool, report = pool_for(x, **pref, film_choice=film_choice if movie else None)
+    pool, report = pool_for(x, **pref, film_choice=film_choice if movie else None, run=run)
+    check(run)
+    all_versions = pool
     if version:
         if (movie and mode != "download") or (
             not movie and (mode != "episode" or len(specific) != 1)
@@ -312,6 +393,7 @@ def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
     if shutil.disk_usage(MOV if movie else TV).free < total + 2 * 1024**3:
         return "space"
     with source_lock("folder:" + str(path.parent)):
+        check(run)
         make(path.parent)
         make(path)
     local = []
@@ -329,12 +411,14 @@ def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
             if url not in passwords:
                 values = list(v["passwords"]) + local
                 if not values:
+                    check(run)
                     with contextlib.suppress(Exception):
                         values = qapi("probe", url, timeout=90).get("passwords", [])
                 passwords[url] = values
             return passwords[url]
 
     def current(n, v):
+        check(run)
         ensure_allowed(name, sn, public_part(v["link"]))
         if path.is_symlink() or path.parent.is_symlink():
             raise ValueError("path")
@@ -345,103 +429,148 @@ def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
         arc = v["kind"] == "archive"
 
         def resolve():
-            return account_url(fid)
+            check(run)
+            result = account_url(fid)
+            check(run)
+            return result
 
         stem = name if movie else "%s - S%02dE%02d" % (name, sn, n + off)
         stage = path / (
             ".fanyu-" + hashlib.sha256((fid + stem).encode()).hexdigest()[:24] + ".stage"
         )
+        unpack = stage.with_suffix(".unpack")
         if not current(n, v):
             return None
         if stage.is_symlink():
             raise ValueError("path")
-        if stage.exists() and not tr.valid(stage, v["size"], saved.get("md5"), not arc):
-            raise ValueError("stage")
-        if not stage.exists():
-            tr.fetch(
-                resolve,
-                stage,
-                v["size"],
-                fid,
-                ctl.UA_DL,
-                kind="archive" if arc else "movie" if movie else "episode",
-                md5=saved.get("md5"),
-                video=not arc,
-                slots=16,
-                cb=m.tick(n),
-                check=lambda: current(n, v),
-            )
-        src = stage
-        ext = Path(v["name"]).suffix.lower()
-        if arc:
-            m.out("extracting")
-            src = stage.with_suffix(".unpack")
-            if src.is_symlink() or src.exists():
-                raise ValueError("path")
-            try:
-                ext = extract(stage, src, v, get_pws(v), manual=x.get("manualConfirmed") is True)
-            except Exception as exc:
-                src.unlink(missing_ok=True)
-                # A rejected, fully downloaded package is not a resumable video.
-                if stage.is_file() and not stage.is_symlink():
-                    stage.unlink()
-                raise ValueError("archive") from exc
-        try:
-            try:
-                title = title_task.result(timeout=6).get(n, "") if title_task else ""
-            except Exception:
-                title = ""
-            dest = path / titles.filename(stem, title, ext)
-            with (PR / "quark_sync.lock").open("a") as f:
-                fcntl.flock(f, fcntl.LOCK_EX)
-                if not current(n, v):
-                    return None
-                src.chmod(0o644)
-                tr.publish(src, dest)
+        with tr.temporary(run, stage, *([unpack] if arc else [])):
+            if stage.exists() and not tr.valid(
+                stage, v["size"], saved.get("md5"), not arc, run=run
+            ):
+                raise ValueError("stage")
+            if not stage.exists():
+                tr.fetch(
+                    resolve,
+                    stage,
+                    v["size"],
+                    fid,
+                    ctl.UA_DL,
+                    kind="archive" if arc else "movie" if movie else "episode",
+                    md5=saved.get("md5"),
+                    video=not arc,
+                    slots=16,
+                    cb=m.tick(n),
+                    check=lambda: current(n, v),
+                    run=run,
+                )
+            with publishing(run):
+                m.close_file(n)
+            src = stage
+            ext = Path(v["name"]).suffix.lower()
             if arc:
-                with m.mutex:
-                    m.v["unpacked"].append(n)
-            return dest
-        finally:
-            if arc:
-                src.unlink(missing_ok=True)
-            if not current(n, v):
-                stage.unlink(missing_ok=True)
+                m.out("extracting")
+                src = unpack
+                if src.is_symlink() or src.exists():
+                    raise ValueError("path")
+                try:
+                    ext = extract(
+                        stage, src, v, get_pws(v), manual=x.get("manualConfirmed") is True, run=run
+                    )
+                except Cancelled:
+                    raise
+                except Exception as exc:
+                    check(run)
+                    src.unlink(missing_ok=True)
+                    if stage.is_file() and not stage.is_symlink():
+                        stage.unlink()
+                    raise ValueError("archive") from exc
+            committed = False
+            try:
+                check(run)
+                try:
+                    title = title_task.result(timeout=6).get(n, "") if title_task else ""
+                except Exception:
+                    title = ""
+                check(run)
+                dest = path / titles.filename(stem, title, ext)
+                with (PR / "quark_sync.lock").open("a") as f:
+                    fcntl.flock(f, fcntl.LOCK_EX)
+                    if not current(n, v):
+                        return None
+                    src.chmod(0o644)
+
+                    with publishing(run):
+                        tr.publish(src, dest)
+                        committed = True
+                # A successful rename is permanent, even if a stop arrives immediately after.
+                if arc:
+                    with m.mutex:
+                        m.v["unpacked"].append(n)
+                return dest
+            finally:
+                if committed:
+                    if arc:
+                        with contextlib.suppress(OSError):
+                            stage.unlink(missing_ok=True)
+                elif not requested(run):
+                    if arc:
+                        src.unlink(missing_ok=True)
+                    if not current(n, v):
+                        stage.unlink(missing_ok=True)
 
     def save_batch(batch):
+        check(run)
         first = batch[0]
         ensure_allowed(name, sn, public_part(first["link"]))
         try:
-            return pick_files(batch)
+            result = pick_files(batch)
+        except Cancelled:
+            raise
         except Exception:
-            return {}
+            result = {}
+        check(run)
+        return result
 
     published = {}
 
     def work(n, first_saved, retry_single):
-        old = None
-        ok = False
-        issue = "transfer"
+        from shelf_cancel import SwitchVersion, watch_version, clear_switch
+
+        old, ok, stopped, issue, attempt = None, False, False, "transfer", 0
+        v = pool[n][0]
+        choices = {row["versionId"]: row for row in all_versions[n] if row.get("versionId")}
         try:
-            for attempt, v in enumerate(pool[n]):
+            while True:
                 if not current(n, v):
                     ok = not movie
                     break
                 adjust(m, n, v, old, attempt)
+                previous = v.get("versionId", "")
+                m.select(n, previous, list(choices), bool(attempt))
                 try:
-                    saved = first_saved if attempt == 0 else None
+                    check(run)
+                    saved = first_saved if not attempt else None
                     if not saved and (attempt or retry_single):
                         saved = save_batch([v]).get(str(v["fid"]))
                     if not saved or saved.get("size") != v["size"]:
                         raise ValueError("save")
-                    dst = worker(n, v, saved)
+                    with watch_version(run, n, previous, choices):
+                        dst = worker(n, v, saved)
                     if dst:
                         with m.mutex:
                             published[n] = (dst, v)
                     ok = bool(dst) or (not movie and not current(n, v))
-                    if ok:
-                        break
+                    break
+                except SwitchVersion as choice:
+                    check(run)
+                    old, v = v, choices[choice.version]
+                    attempt += 1
+                    m.select(n, v["versionId"], list(choices), True)
+                    clear_switch(run, n)
+                except Cancelled:
+                    raise
                 except Exception as exc:
+                    check(run)
                     issue = (
                         "archive"
                         if str(exc) == "archive"
@@ -458,28 +587,32 @@ def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
                             ok=False,
                         )
                     )
-                    if (
-                        isinstance(exc, (PermissionError, FileExistsError))
-                        or str(exc) in ("path", "space", "cancelled")
-                        or getattr(exc, "errno", 0) == 28
-                    ):
-                        break
-                old = v
+                    # A failed file stays failed; only a user's explicit request may change encodes.
+                    break
+        except Cancelled:
+            stopped = True
+            raise
         finally:
-            if not ok:
+            if ok:
+                m.finish(n, True)
+            elif not stopped and not requested(run):
                 with m.mutex:
                     m.v["issues"][str(n)] = issue
-            m.finish(n, ok)
+                m.finish(n, False)
+            with contextlib.suppress(OSError):
+                clear_switch(run, n)
 
     batches = collections.defaultdict(list)
     for n in todo:
         v = pool[n][0]
         batches[v["link"], v["folder"]].append(n)
     with cf.ThreadPoolExecutor(max_workers=2) as ex:
+        check(run)
         title_task = None if movie else ex.submit(titles.names, x, tuple(todo))
         tasks = []
         for nums in batches.values():
             for i in range(0, len(nums), 10):
+                check(run)
                 chunk = [n for n in nums[i : i + 10] if current(n, pool[n][0])]
                 for n in nums[i : i + 10]:
                     if n not in chunk:
@@ -493,6 +626,7 @@ def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
                     )
         for task in tasks:
             task.result()
+    check(run)
     if movie and not published:
         # A concurrent library writer may have won while the transfer was in progress.
         status = movie_check(path)["status"]
@@ -505,7 +639,9 @@ def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
         try:
             from shelf_subtitles import attach
 
-            attach(x, published, qapi, addsub)
+            attach(x, published, qapi, addsub, run=run)
+        except Cancelled:
+            raise
         except Exception:
             tr.metric(dict(kind="subtitles", ok=False))
     if m.v["failed"] or absent:
@@ -538,7 +674,7 @@ def execute(ctl, a, film_choice):
     run = flags.get("shelf-run", "")
     ep = int(flags.get("shelf-ep", 0))
     if (
-        mode not in ("preview", "download", "episode", "repair")
+        mode not in ("speed", "preview", "download", "episode", "repair")
         or quality not in ("auto", "1080", "4k")
         or not re.fullmatch(r"[\w \u4e00-\u9fff.+&-]{0,32}", group)
     ):
@@ -547,14 +683,20 @@ def execute(ctl, a, film_choice):
     if "shelf-version" in flags and (
         not isinstance(version, str)
         or not re.fullmatch("[0-9a-f]{32}", version)
-        or mode != ("download" if season is None else "episode")
+        or mode not in ("speed", "download" if season is None else "episode")
     ):
         return "denied"
     if mode == "episode" and x.get("manualConfirmed") and ep not in x["manualEpisodes"]:
         return "denied"
-    if season is None and mode not in ("preview", "download"):
+    if season is None and mode not in ("speed", "preview", "download"):
         return "denied"
     pref = dict(quality=quality, group=group)
+    if mode == "speed":
+        if not version or (x.get("manualConfirmed") and ep not in x["manualEpisodes"]):
+            return "denied"
+        from shelf_probe import execute as probe_speed
+
+        return probe_speed(ctl, x, pref, film_choice, ep, version)
     if mode == "preview":
         v = profile(k, x, l, **pref, ttl=45, film_choice=film_choice if season is None else None)
         print("SHELF_PREVIEW=" + json.dumps(v, ensure_ascii=False), flush=True)
