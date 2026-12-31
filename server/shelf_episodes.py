@@ -4,6 +4,7 @@ from shelf_jobs import *
 from shelf_quality import annotate
 import time, os, hashlib, collections
 from link_audit import inventory_units, episode, season_hints
+from shelf_seasons import local_numbers, marked_seasons
 
 VIDEO = re.compile(r"\.(?:mp4|mkv|avi|mov|ts|m4v|webm)$", re.I)
 EXTRA = re.compile(
@@ -20,6 +21,9 @@ def epnum(name):
         return int(s)
     if re.search(r"\[\d+\s*[-~]\s*\d+\]", s):
         return None
+    token = re.search(r"(?i)(?<![a-z0-9])s0*[1-9]\d?[. _-]*e(\d{1,3})(?!\d)", s)
+    if token:
+        return int(token[1])
     return episode(name)
 
 
@@ -43,7 +47,7 @@ def layout(x, l):
     if sn is None:
         return link, name, None, 0, None
     actual = l.get("folder", "")
-    if x.get("manualConfirmed") and (
+    if isolated(x) and (
         (actual and actual != name) or l.get("season", sn) != sn or l.get("offset", 0) != 0
     ):
         raise ValueError("人工确认的目标目录或季集编号与媒体库不符")
@@ -66,7 +70,7 @@ def layout(x, l):
     if root.is_symlink() or p.is_symlink() or p.resolve().parent.parent != TV.resolve():
         raise ValueError("不支持该媒体目录")
     offset = int(l.get("offset", 0))
-    if x.get("manualConfirmed"):
+    if isolated(x):
         offset = 0
     elif sn == 0:
         offset = x["first"] - 1
@@ -82,8 +86,8 @@ def missing(x, l):
         return []
     total = int(l.get("planned") or x.get("ep") or 0)
     have = {v[0] for v in l.get("episodes", [])} | set(l.get("disk", []))
-    if x.get("manualConfirmed"):
-        return sorted(set(x["manualEpisodes"]) - have)
+    if isolated(x):
+        return sorted(set(selected_episodes(x)) - have)
     end = total if x["st"] == "FINISHED" else max(have, default=0)
     return sorted(set(range(1, min(end, 3000) + 1)) - have)
 
@@ -95,8 +99,8 @@ def enrich(idx, view):
         x = idx[k]
         try:
             _, _, sn, off, p = layout(x, l)
-            if x.get("manualConfirmed"):
-                physical = set(disk(p, sn)).intersection(x["manualEpisodes"])
+            if isolated(x):
+                physical = set(disk(p, sn)).intersection(selected_episodes(x))
             else:
                 physical = {
                     n - off
@@ -118,16 +122,47 @@ def enrich(idx, view):
             l["missing"] = missing(x, l)
 
 
-def offsets(x):
+def _source_offset(x):
+    # A TMDB episode route is more specific than a sum across unrelated seasons.
+    if x["first"] > 1:
+        return x["first"] - 1
     prior = x.get("tm_seasons", {})
     sn = x["season"]
-    offsets = {x["first"] - 1} if x["first"] > 1 else set()
-    if sn > 1 and all(prior.get(j) for j in range(1, sn)):
-        offsets.add(sum(prior[j] for j in range(1, sn)))
-    return offsets
+    if sn > 1 and x.get("ep") and prior.get(sn) == x["ep"]:
+        if all((prior.get(j) or 0) > 0 for j in range(1, sn)):
+            return sum(prior[j] for j in range(1, sn))
+    return 0
+
+
+def _hints(text):
+    return season_hints(text) | marked_seasons(text)
+
+
+def _release_units(units):
+    """Split mixed ordinal season labels before assessing the range of each release."""
+    groups = {}
+    for unit in units:
+        folder = unit["folder"]
+        # A share's root name may describe only its newest season.
+        inner = folder["path"].strip("/").split("/")[1:]
+        hints = next((s for part in reversed(inner) if (s := _hints(part))), set())
+        for v in folder["files"]:
+            markers = _hints(v["name"])
+            if len(markers) > 1 or (markers and hints and not markers <= hints):
+                continue
+            if not markers and len(hints) > 1:
+                continue
+            sn = next(iter(markers or hints), unit["season"])
+            key = (folder["fid"], folder["path"], sn)
+            if key not in groups:
+                groups[key] = dict(unit, season=sn, folder=dict(folder, files=[]))
+            groups[key]["folder"]["files"].append(v)
+    return groups.values()
 
 
 def candidates(x, probe, quality="auto", group="", pin="", extra=False):
+    if x.get("auditOnly"):
+        return {}
     if not probe.get("scan_complete") or probe.get("error"):
         raise ValueError("无法完整读取分享")
     # Audit both media families separately. The shared tracker normally picks videos OR archives.
@@ -138,11 +173,11 @@ def candidates(x, probe, quality="auto", group="", pin="", extra=False):
             for f in probe["folders"]
         ]
         part, _ = inventory_units(dict(probe, folders=subset))
-        units.extend(part)
+        units.extend(_release_units(part))
     expected = x.get("ep") or 0
     sn = x["season"]
     valid = []
-    offsets0 = offsets(x)
+    source_offset = _source_offset(x)
     seasons = {s for s in x.get("tm_seasons", {}) if s > 0}
     for u in units:
         f = u["folder"]
@@ -161,37 +196,27 @@ def candidates(x, probe, quality="auto", group="", pin="", extra=False):
             n = epnum(v["name"])
             if not n or n > 3000:
                 continue
-            if season_hints(v["name"]) - set([sn]):
-                continue
             if v["kind"] == "video" and not VIDEO.search(v["name"]):
                 continue
             keep.append((n, v))
         if not keep:
             continue
-        nums = {n for n, _ in keep}
-        offset = 0
-        possible = [
-            a
-            for a in offsets0
-            if a and min(nums) > a and (not expected or max(nums) <= a + expected)
-        ]
-        if possible and (
-            min(nums) > expected or not expected or x["first"] > 1 and min(nums) == x["first"]
-        ):
-            if len(possible) != 1:
-                continue
-            offset = possible[0]
+        if source_offset and not expected and min(n for n, _ in keep) > source_offset:
+            continue
+        numbered = local_numbers(keep, expected, source_offset)
+        if not numbered:
+            continue
+        nums = {n for n, _ in numbered}
+        absolute = keep[0][0] != numbered[0][0]
+        if expected and sn > 1 and max(nums) > expected:
+            continue
         if u["season"] is None:
             single = sn == 1 and (seasons == {1} or extra and not seasons) and x["first"] == 1
-            if extra and not single and not offset:
+            if extra and not single and not absolute:
                 # A release often indicates S02 in the file or the root folder only.
-                explicit = season_hints(path.split("/")[-1]) or season_hints(path.split("/")[0])
-                single = explicit == {sn} and all(
-                    not season_hints(v["name"]) - {sn} for _, v in keep
-                )
-            exactrange = (
-                offset and expected and nums == set(range(offset + 1, offset + expected + 1))
-            )
+                explicit = _hints(path.split("/")[-1]) or _hints(path.split("/")[0])
+                single = explicit == {sn}
+            exactrange = absolute and expected and nums == set(range(1, expected + 1))
             if not single and not exactrange:
                 continue
             if (
@@ -205,18 +230,8 @@ def candidates(x, probe, quality="auto", group="", pin="", extra=False):
                 )
             ):
                 continue
-        if (
-            expected
-            and len([n for n in nums if n - offset > expected])
-            and sn == 1
-            and x.get("end")
-            and not u["season"]
-            and x["first"] != 1
-        ):
-            continue
         release = hashlib.sha256((str(f["fid"]) + "|" + path).encode()).hexdigest()[:12]
-        for n, v in keep:
-            logical = n - offset
+        for (n, v), (logical, _) in zip(keep, numbered):
             if logical < 1 or (expected and logical > expected) or "B Part" in v["name"]:
                 continue
             item = dict(
@@ -275,14 +290,14 @@ def wanted(x, l, available, kind="download", specific=()):
         goal = set(missing(x, l))
     elif kind == "episode":
         goal = set(specific)
-    elif x.get("manualConfirmed"):
-        goal = set(x["manualEpisodes"])
+    elif isolated(x):
+        goal = set(selected_episodes(x))
     elif x["st"] == "FINISHED" and x.get("ep"):
         goal = set(range(1, x["ep"] + 1))
     else:
         goal = set(available)
     _, _, sn, off, p = layout(x, l)
     local = {n - off for n in disk(p, sn)} | {v[0] for v in l.get("episodes", [])}
-    if x.get("manualConfirmed"):
-        goal.intersection_update(x["manualEpisodes"])
+    if isolated(x):
+        goal.intersection_update(selected_episodes(x))
     return sorted(goal - local)

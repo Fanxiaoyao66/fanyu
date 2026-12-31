@@ -155,6 +155,9 @@ def inspect_case(req, index, a, records, inv):
     if case.get("partial"):
         for f in files:
             f.update(available=False, why="本次巡检未读完目录")
+    import shelf_audit
+
+    files = shelf_audit.inspect(files, mapping, index, records, inv, case.get("partial"))
     candidates = [
         {k: c.get(k) for k in ("id", "title", "type", "year", "episodes", "basis", "level")}
         for c in case.get("candidates", [])
@@ -272,7 +275,10 @@ def listing(records, inv):
 
 def undecorate(page):
     """Remove the previous projection before a weekly merge or an immediate republish."""
+    import shelf_audit
+
     page["items"] = [x for x in page["items"] if not x.get("manualConfirmed")]
+    shelf_audit.undecorate(page)
     for x in page["items"]:
         if x.pop("manualSeries", False):
             x.pop("seriesKey", None)
@@ -331,14 +337,21 @@ def work(row, parent, inv):
     return item
 
 
-def project(page, a, records=None, inv=None):
+def project(page, a, records=None, inv=None, audit_db=None):
     from shelf_review import public
 
     if records is None:
         records = ledger()
     undecorate(page)
     disc = page["discovery"]
+    import shelf_audit
+
     review, stats = public(a)
+    original = len(review)
+    review = shelf_audit.project(page, a, review, records, inv, audit_db)
+    if "audit" in disc:
+        stats["auditResolved"] = original - len(review)
+        stats["aiSuggested"] = sum(bool(r.get("suggestions")) for r in review)
     index = {str(x["id"]): x for x in page["items"]}
     if records:
         taken = claims(records)
@@ -365,6 +378,11 @@ def project(page, a, records=None, inv=None):
         series=sum(n > 1 for n in counts.values()),
     )
     page["metrics"]["works"] = len(page["items"])
+    if "audit" in disc:
+        items = page["items"]
+        page["metrics"].update(four_ids=sum(all(x["ids"]) for x in items),
+            ai_labeled=sum(bool(x.get("t")) for x in items),
+            complete_scores=sum(all(r[0] and r[1] for r in x["r"]) for x in items))
     return page
 
 

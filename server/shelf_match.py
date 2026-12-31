@@ -23,6 +23,20 @@ def share(s):
     return m[1] if m else ""
 
 
+def isolated(x):
+    return x.get("manualConfirmed") is True or x.get("auditOnly") is True
+
+
+def selected_episodes(x):
+    if x.get("auditOnly"):
+        if "auditEpisodes" in x:
+            return x["auditEpisodes"]
+        from shelf_links import audit_sources
+
+        return sorted({ep for files in audit_sources(x).values() for ep in files.values()})
+    return x["manualEpisodes"]
+
+
 def catalog():
     raw = read(DATA / "anime_metadata_v4.json")["records"]
     sel = read(DATA / "anime-meta/selected.json")
@@ -44,6 +58,7 @@ def catalog():
 
     shelf_index.private(idx, sel, sources, rows)
     groups = collections.defaultdict(list)
+    boundaries = collections.defaultdict(set)
     for id, x in idx.items():
         r = x["ids"][3] or ""
         m = re.fullmatch(r"(tv|movie)/(\d+)(?:/season/(\d+)(?:/episode/(\d+))?)?", r)
@@ -56,7 +71,11 @@ def catalog():
         x["end"] = None
         x["candidates"] = sources[id]
         x["names"] = {norm(n) for n in [x["n"], x["j"], *x["alt"]] if norm(n)}
-        if x.get("manualConfirmed"):
+        if isolated(x):
+            # Keep the previous split point without matching this release by TMDB alone.
+            prior = x.get("audit", {}).get("base", {})
+            if prior.get("infoOnly") and x["tid"] and not x["movie"] and x["sn"] == 1:
+                boundaries[x["tid"]].add(x["first"])
             x.update(
                 movie=x["fmt"] == "MOVIE",
                 sn=x["seasonNo"],
@@ -67,6 +86,9 @@ def catalog():
                 tid=None,
                 names=set(),
             )
+            if x.get("auditOnly"):
+                x.pop("auditEpisodes", None)
+                x["auditEpisodes"] = selected_episodes(x)
             continue
         if not x["movie"] and x["tid"]:
             cf = DATA / "anime-meta/cache" / ("tv_" + x["tid"] + ".json")
@@ -80,8 +102,8 @@ def catalog():
                 x["st"] = "RELEASING"
         if x["tid"] and not x["movie"]:
             groups[x["tid"]].append(x)
-    for rows in groups.values():
-        absolute = sorted({1} | {r["first"] for r in rows if r["sn"] == 1})
+    for tid, rows in groups.items():
+        absolute = sorted({1} | boundaries[tid] | {r["first"] for r in rows if r["sn"] == 1})
         for x in rows:
             x["season"] = x["sourceSn"] or x["sn"]
             if x["sn"] == 1:
@@ -92,7 +114,7 @@ def catalog():
                     x["season"] = absolute.index(x["first"]) + 1
             if x["sn"] > 1:
                 x["season"] = x["sn"]
-    if "472741" in idx:
+    if "472741" in idx and not isolated(idx["472741"]):
         idx["472741"]["season"] = 3
     return idx
 
@@ -167,7 +189,7 @@ def mapped(idx, movies, series, episodes, player=None):
 
     manual = {}
     for key, row in idx.items():
-        if row.get("manualConfirmed"):
+        if isolated(row):
             from shelf_jobs import manual_folder
 
             manual[manual_folder(row)] = (key, row)
@@ -241,11 +263,7 @@ def mapped(idx, movies, series, episodes, player=None):
             if len(candidates) != 1:
                 continue
         for k, x in candidates:
-            if (
-                x.get("infoOnly")
-                and not x.get("manualConfirmed")
-                and x["fmt"] in ("SPECIAL", "OVA")
-            ):
+            if x.get("infoOnly") and not isolated(x) and x["fmt"] in ("SPECIAL", "OVA"):
                 continue
             sid = v["Id"]
             sn = x["sn"]
@@ -254,7 +272,7 @@ def mapped(idx, movies, series, episodes, player=None):
             if (
                 sn == 0
                 and first == 1
-                and not x.get("manualConfirmed")
+                and not isolated(x)
                 and not re.search(r"/episode/1$", x["ids"][3] or "")
             ):
                 continue
@@ -276,16 +294,14 @@ def mapped(idx, movies, series, episodes, player=None):
                     last = x["ep"]
             group = eps.get((sid, sn), {})
             ambiguous = False
-            if (
-                sn > 1
-                and x["first"] > 1
-                and first == 1
-                and x["ep"]
-                and any(n >= x["first"] for n in group)
-                and any(n <= x["ep"] for n in group)
-            ):
-                ambiguous = True
-                last = x["ep"]
+            if sn > 1 and x["first"] > 1 and first == 1 and x["ep"] and group:
+                from shelf_seasons import local_numbers
+
+                # E13 can be the last local episode AND the start of an absolute range.
+                # Assess the whole season, not the overlap of individual episode numbers.
+                ambiguous = not local_numbers(list(group.items()), x["ep"], x["first"] - 1)
+                if ambiguous:
+                    last = x["ep"]
             if first == 1 and sn > 1 and x["first"] > 1 and group and min(group) >= x["first"]:
                 first = x["first"]
                 last = first + (x["ep"] or 10000) - 1

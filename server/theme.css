@@ -1001,3 +1001,51 @@ body:has(#mineTabs [data-mine=jobs][aria-current=page]) #liveTransfer{display:no
 }
 
 .slTimes a{color:var(--main);font-weight:600}
+
+/* File-level review and the coverage of each confirmed source. */
+.auditTop{margin:18px 0 0;font-variant-numeric:tabular-nums}
+.auditTitle,.auditNotice>div{display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap}
+.auditTitle b{font-size:16px}
+.auditTop small,.auditNotice small{display:block;color:var(--dim);font-size:12px;line-height:1.5}
+.auditBatches{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:10px 0}
+.auditBatches button{display:block;text-align:left;white-space:normal;min-width:0;padding:13px 16px;background:var(--subtle);border-radius:12px;line-height:1.4;color:var(--dim);font-size:13px}
+.auditBatches button:hover{box-shadow:inset 0 0 0 1px var(--accent)}
+.auditBatches button[aria-pressed=true]{background:var(--tint);color:var(--main);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 55%,transparent)}
+.auditBatches span{display:block;font-size:14px;font-weight:600;margin-bottom:4px}
+.auditBatches strong{font-size:22px;color:var(--fg);font-weight:700;letter-spacing:-.02em}
+.auditBatches [aria-pressed=true] strong{color:inherit}
+.discover .auditTop p,.auditNotice p{color:var(--fg);font-size:14px;line-height:1.6;margin:5px 0;overflow-wrap:anywhere}
+.discover .auditScan{margin:12px 0 3px;border-block:1px solid var(--line)}
+.discover .auditScan summary{font-size:13px;line-height:1.6;padding:11px 0;color:var(--dim);overflow-wrap:anywhere}
+.discover .auditScan .scanhead{margin:0 0 12px}
+.discover .auditScan+.discTabs button{font-size:14px;padding:10px 9px}
+.auditNotice{position:relative;margin-top:20px;border-left:3px solid var(--accent);padding:10px 14px;background:var(--subtle);border-radius:0 10px 10px 0;line-height:1.5;text-align:left}
+.auditNotice b{color:var(--main);font-size:14px}
+.auditNotice button{font-size:13px;gap:3px;min-height:28px}
+.auditNotice .icon{width:14px;height:14px}
+.profile:has(+ .auditNotice):before,.profile:has(+ .auditNotice)>.glow{left:calc(-1 * var(--px));right:calc(-1 * var(--px));width:auto}
+.profile:has(+ .auditNotice)>.glow{width:calc(100% + 2 * var(--px))}
+#detail:has(.reviewPanel) .auditNotice{display:none}
+#reviewEditor .mrFile .mrReviewNote{font-size:12px;line-height:1.55;color:var(--main)}
+@media(max-width:660px){
+ .auditBatches{gap:6px}
+ .auditBatches button{padding:10px 9px;font-size:12px}
+ .auditBatches span,.discover .auditTop p,.auditNotice p{font-size:13px}
+ .auditBatches strong{font-size:19px}
+ .auditNotice{padding:9px 11px}
+ .discover .auditScan+.discTabs{justify-content:space-between;gap:2px}
+ .discover .auditScan+.discTabs button{font-size:12px;padding:11px 3px}
+ .discover .auditScan+.discTabs [data-confirmed]{margin-left:0}
+ .discTools:has(#discCoverage:not([hidden])){display:grid;grid-template-columns:1fr}
+ .discTools #discCoverage{width:100%}
+}
+@media(max-width:395px){
+ .auditBatches span{font-size:12px}
+ .auditBatches button{padding:10px 6px}
+}
+
+@media(max-width:560px){
+ .profile:has(+ .auditNotice){grid-template-columns:clamp(94px,28vw,126px) minmax(0,1fr);gap:14px}
+ .profile:has(+ .auditNotice) h2{font-size:19px;margin-right:30px;overflow-wrap:anywhere}
+ .profile:has(+ .auditNotice) .jname{overflow-wrap:anywhere}
+}

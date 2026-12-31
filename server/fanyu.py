@@ -34,6 +34,18 @@ def catalog_page():
     facts = read(APP.parent / "catalog/facts.json")
     rows = read(DATA / "anime_catalog_enriched.json")
     byid = {x["id"]: x for x in facts["items"]}
+    # Correct only the obsolete platform records in the bundled starter snapshot.
+    for key, old, aid, mid, kind, count in (
+        (584833, 187217, 198720, 62987, "TV_SHORT", 12),
+        (504950, 161410, 179706, 59369, "ONA", 6),
+    ):
+        row = byid.get(key)
+        if row and row["ids"][0] == old and row["ids"][2] == key:
+            row["ids"][:2] = [aid, mid]
+            row["r"][:2] = [[None, 0, "", "work"] for _ in range(2)]
+            row.update(fmt=kind, ep=count, st="FINISHED", t={}, g=[], identityFixed=True)
+            if row["r"][2][0]:
+                row["s"] = round(10 * row["r"][2][0], 1)
     held = []
     items = {}
     records = {}

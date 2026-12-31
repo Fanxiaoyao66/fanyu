@@ -7,6 +7,7 @@ from shelf_links import ref
 from shelf_crawl import HOME, sources as links, kind
 from shelf_episodes import season_hints, epnum
 from shelf_build import fetch_info
+from shelf_seasons import local_numbers, marked_seasons, identity_patches
 import shelf_companions as extras
 import shelf_review as triage
 
@@ -95,7 +96,7 @@ def titles(q):
 
 def hints(path):
     for part in reversed(path.split("/")):
-        sns = season_hints(part)
+        sns = set(season_hints(part)) | marked_seasons(part)
         if sns:
             return next(iter(sns)) if len(sns) == 1 else -1
     return 0
@@ -191,12 +192,10 @@ def choose(qs, path, inner, typ, sn, y, files, al, infos, direct, owner):
                 nums = [(1, files[0])]
             if not nums:
                 continue
-            if (
-                offset
-                and min(i for i, _ in nums) > offset
-                and (not total or max(i for i, _ in nums) > total)
-            ):
-                nums = [(i - offset, v) for i, v in nums]
+            if typ == "TV" and offset:
+                nums = local_numbers(nums, total, offset)
+                if not nums:
+                    continue
             if total and max(i for i, _ in nums) > total and k != owner:
                 continue
             if not total and max(i for i, _ in nums) > len(nums) + 30:
@@ -274,7 +273,7 @@ def segments(qs, owner, unit, infos):
 
 def resolve(snapshots, owners, selected):
     bg = M.archiveindex()
-    selected = triage.hydrate(selected, bg)
+    selected = identity_patches(triage.hydrate(selected, bg))
     pending = collections.defaultdict(list)
     al = S.read("recent.json")
     bytm = collections.defaultdict(set)
@@ -612,13 +611,16 @@ def run():
     }
     prior = PR / "series-test.json" if "--test" in sys.argv else out
     last = load(prior) if prior.exists() else {}
+    import shelf_audit
+
     manual = shelf_manual.claims(shelf_manual.ledger())
+    audited = shelf_audit.reserved()
     sig = hashlib.sha256(
         repr(
             (
                 sorted((k, v["stamp"]) for k, v in snapshots.items()),
                 sorted(owners.items()),
-                sorted(manual),
+                sorted(manual | audited),
                 inactive,
                 raw["created"],
                 datetime.date.today(),
@@ -636,7 +638,7 @@ def run():
             and out.stat().st_mtime_ns > (PR.parent / "site/catalog.js").stat().st_mtime_ns
         )
     found, meta, review, evidence = resolve(snapshots, owners, sel)
-    extras.reserve_manual(found, meta, manual)
+    extras.reserve_manual(found, meta, manual | audited)
     more = enrich(meta, last)
     for k, row in list(more.get("records", {}).items()):
         if (
@@ -665,7 +667,7 @@ def run():
         **more,
     )
     extras.keep_manual_evidence(result, last, manual, snapshots)
-    if manual != shelf_manual.claims(shelf_manual.ledger()):
+    if manual != shelf_manual.claims(shelf_manual.ledger()) or audited != shelf_audit.reserved():
         raise RuntimeError("核对记录已变动，等待下轮重新核对")
     print(
         "inventory",

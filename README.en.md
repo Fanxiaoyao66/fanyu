@@ -42,6 +42,8 @@ After a full metadata refresh and a read-only share scan, run **识别系列** t
 
 Open the **待核对** tab on a title to inspect unresolved releases in that series. Local BGE compares release names with catalog titles and aliases. The review list explains the evidence and can group entries by original work. Suggestions cannot start a download.
 
+**Batch review** separates new titles from additional sources for existing titles. See episode coverage and platform ID corrections under 系列发现. Ambiguous season numbering stays in the review queue. [Importing a local review](SETUP.md#批量核对与补源) updates catalog data and source references without queuing downloads.
+
 Select **核对文件** to inspect folders, filenames and sizes. Choose a suggested release or enter a title, select the exact files and check the episode numbers. **确认收录** adds the title to the catalog. You can then download it from its details page. Later scans retain your choices. Undo a selection in **系列发现 → 已确认** without removing downloaded media.
 
 ## Library and playback

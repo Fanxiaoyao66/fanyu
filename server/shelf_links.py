@@ -26,7 +26,38 @@ def ident(url):
     return share(public_part(url)), url.partition("#")[2].lower()
 
 
+def audit_sources(x):
+    """Return valid source-scoped file fingerprints, without widening malformed bindings."""
+    proofs = x.get("auditProof")
+    if not isinstance(proofs, dict):
+        return {}
+    total = 1 if x.get("fmt") == "MOVIE" or x.get("movie") else x.get("ep")
+    if not total and not x.get("auditOnly"):
+        total = 3000
+    if type(total) is not int or not 1 <= total <= 3000:
+        return {}
+    valid = {}
+    for row in x.get("candidates", []):
+        code = ref(row["quark"])
+        files = proofs.get(code)
+        if (
+            isinstance(files, dict)
+            and files
+            and all(
+                isinstance(fp, str)
+                and re.fullmatch("[0-9a-f]{16}", fp)
+                and type(ep) is int
+                and 1 <= ep <= total
+                for fp, ep in files.items()
+            )
+        ):
+            valid[code] = files
+    return valid
+
+
 def entries(x, data):
+    if x.get("auditOnly"):
+        data = []
     seen = set()
     for i, v in enumerate([r["quark"] for r in x["candidates"]] + list(data)):
         if i >= len(x["candidates"]):

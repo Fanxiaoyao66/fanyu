@@ -2,7 +2,7 @@
 
 from shelf_episodes import *
 from shelf_quality import version_id
-from shelf_links import entries, ident, public_part, ref
+from shelf_links import audit_sources, entries, ident, public_part, ref
 from shelf_transfer import BASE, atomic
 import subprocess, concurrent.futures as cf, fcntl, contextlib
 
@@ -135,7 +135,7 @@ def verified_probe(x, url, d):
 
 
 def verified_videos(d, proof, quality, group, episodes=(1,), manual=False):
-    """Bind exact files only. Archives require an explicit manual selection."""
+    """Bind exact files only. Archives require an explicit file binding."""
     if not proof or not d.get("scan_complete") or d.get("error"):
         return {}
     allowed = set(episodes)
@@ -172,15 +172,73 @@ def verified_videos(d, proof, quality, group, episodes=(1,), manual=False):
     return dict(output)
 
 
+def _legacy_versions(
+    x, url, d, verified, episodes, manual, film_choice, extra, quality, group, pin
+):
+    d = verified_probe(x, url, d)
+    if verified:
+        options = verified_videos(d, x["proof"][ref(url)], quality, group, episodes, manual)
+    elif film_choice:
+        options = {}
+        for folder, v in film_choice(x, d, all_versions=True):
+            if not extra or matches_title(x, folder["path"], v["name"]):
+                options.setdefault(1, []).append(
+                    dict(
+                        v,
+                        folder=str(folder["fid"]),
+                        folderPath=folder["path"],
+                        label=v["name"],
+                        number=1,
+                    )
+                )
+    else:
+        options = candidates(x, d, quality, group, pin, extra)
+    proof = x.get("proof", {}).get(ref(url))
+    if proof:
+        paths = {str(f["fid"]): f["path"] for f in d["folders"]}
+        options = {
+            n: [
+                v
+                for v in rows
+                if proof.get(ref(paths[v["folder"]] + "\0" + v["name"] + "\0" + str(v["size"])))
+                == n
+            ]
+            for n, rows in options.items()
+        }
+        options = {n: vs for n, vs in options.items() if vs}
+    return options
+
+
+def _merge_audit(options, probe, proof, quality, group):
+    """A reviewed file's local episode supersedes a guess, even on its original share."""
+    exact = verified_videos(probe, proof, quality, group, proof.values(), manual=True)
+    for rows in exact.values():
+        for v in rows:
+            v["audited"] = True
+    for number, rows in options.items():
+        for v in rows:
+            key = ref(v["folderPath"] + "\0" + v["name"] + "\0" + str(v["size"]))
+            if key not in proof:
+                exact.setdefault(number, []).append(v)
+    return exact
+
+
 def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None, run=""):
     manual = x.get("manualConfirmed") is True
     verified = manual or x.get("verifiedExtra") is True
     episodes = x.get("manualEpisodes", []) if manual else (1,)
-    refs = list(entries(x, [] if verified else configured(x["id"])))
-    if verified:
-        refs = [
-            (url, False) for url, extra in refs if not extra and x.get("proof", {}).get(ref(url))
-        ]
+    audit = audit_sources(x)
+    exclusive = x.get("auditOnly") is True
+    restricted = set(x.get("auditOnlyCodes", x.get("auditProof") or {}))
+    refs = []
+    for url, extra in entries(x, [] if verified or exclusive else configured(x["id"])):
+        code = ref(url)
+        if exclusive or code in restricted:
+            if extra or code not in audit:
+                continue
+        elif verified and (extra or not (x.get("proof", {}).get(code) or code in audit)):
+            continue
+        refs.append((url, extra))
 
     def inspect(row):
         if run:
@@ -200,39 +258,29 @@ def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None, ru
             return {}, "unavailable"
         try:
             original = d
-            d = verified_probe(x, url, d)
-            if verified:
-                options = verified_videos(d, x["proof"][ref(url)], quality, group, episodes, manual)
-            elif film_choice:
-                options = {}
-                for folder, v in film_choice(x, d, all_versions=True):
-                    if not extra or matches_title(x, folder["path"], v["name"]):
-                        options.setdefault(1, []).append(
-                            dict(
-                                v,
-                                folder=str(folder["fid"]),
-                                folderPath=folder["path"],
-                                label=v["name"],
-                                number=1,
-                            )
-                        )
-            else:
-                options = candidates(x, d, quality, group, pin, extra)
-            proof = x.get("proof", {}).get(ref(url))
-            if proof:
-                paths = {str(f["fid"]): f["path"] for f in d["folders"]}
-                options = {
-                    n: [
-                        v
-                        for v in rows
-                        if proof.get(
-                            ref(paths[v["folder"]] + "\0" + v["name"] + "\0" + str(v["size"]))
-                        )
-                        == n
-                    ]
-                    for n, rows in options.items()
-                }
-                options = {n: vs for n, vs in options.items() if vs}
+            code = ref(url)
+            options = {}
+            legacy = not verified or code in x.get("proof", {})
+            if not exclusive and code not in restricted and legacy:
+                try:
+                    options = _legacy_versions(
+                        x,
+                        url,
+                        d,
+                        verified,
+                        episodes,
+                        manual,
+                        film_choice,
+                        extra,
+                        quality,
+                        group,
+                        pin,
+                    )
+                except (KeyError, TypeError, ValueError):
+                    if code not in audit:
+                        raise
+            if code in audit:
+                options = _merge_audit(options, original, audit[code], quality, group)
             if not options:
                 return {}, "mismatch"
             for no, rows in options.items():
@@ -250,7 +298,7 @@ def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None, ru
                             from shelf_subtitles import hints
 
                             external = hints(x, v, original)
-                    if external or verified or film_choice:
+                    if external or verified or film_choice or v.get("audited"):
                         annotate(v, quality, group, x.get("dur"), pin, external)
             return options, "ok"
         except Exception:
@@ -283,7 +331,7 @@ def profile(k, x, l, quality="auto", group="", pin="", ttl=2700, film_choice=Non
     pool, report = pool_for(x, quality, group, pin, ttl, film_choice)
     top = {n: rows[0] for n, rows in pool.items()}
     have = {a[0] for a in l.get("episodes", [])} | set(l.get("disk", []))
-    if x.get("manualConfirmed"):
+    if isolated(x):
         _, name, sn, _, path = layout(x, l)
         if sn is not None:
             have.update(disk(path, sn))

@@ -38,6 +38,18 @@ for p in ("/", "/settings", "/console.js", "/theme.css", "/mode.js", "/catalog.j
     assert req(p, cookie=c) > 10
 
 
+# Check that both the starter identity fix and the optional batch tool ship in the image.
+import shelf_audit_import as batch
+from shelf_seasons import local_numbers
+
+starter = {str(x["id"]): x for x in batch.page()["items"]}
+for k, (_, aid, mid) in batch.FIXES.items():
+    assert starter[k]["ids"][:2] == [aid, mid]
+assert local_numbers([(13, "a"), (14, "b")], 12, 12) == [(1, "a"), (2, "b")]
+assert local_numbers([(13, "a")], 24, 12) == []
+assert not Path("/data/private/audit-v1.json").exists()
+
+
 def api(name, **kw):
     return req("/api/settings", dict(op=name, **kw), c)
 

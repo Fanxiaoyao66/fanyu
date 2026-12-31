@@ -31,11 +31,9 @@ def tasks():
 def manual_folder(x):
     """Use a stable, separate library location for each explicit selection."""
     key = x.get("manualKey")
-    if (
-        x.get("manualConfirmed") is not True
-        or not isinstance(key, str)
-        or not re.fullmatch("[0-9a-f]{24}", key)
-    ):
+    if x.get("auditOnly"):
+        key = hashlib.sha256(("audit:" + str(x["id"])).encode()).hexdigest()[:24]
+    if not isolated(x) or not isinstance(key, str) or not re.fullmatch("[0-9a-f]{24}", key):
         raise ValueError("人工确认记录无效")
     title = x.get("n")
     if not isinstance(title, str):
@@ -99,9 +97,42 @@ def manual_target(x, link):
     return link, name, season
 
 
+def audit_target(x):
+    """Audited releases may be incomplete and have multiple encodes of an episode."""
+    from shelf_links import audit_sources
+
+    fmt, sn = x.get("fmt"), x.get("seasonNo")
+    total = x.get("ep")
+    if (
+        not re.fullmatch("[1-9][0-9]{0,8}", str(x.get("id")))
+        or fmt not in ("TV", "TV_SHORT", "WEB", "ONA", "OVA", "SPECIAL", "MOVIE")
+        or x["movie"] != (fmt == "MOVIE")
+        or type(sn) is not int
+        or (sn != 0 if fmt in ("MOVIE", "SPECIAL") else not 0 <= sn <= 99)
+        or type(total) is not int
+        or not 1 <= total <= 3000
+        or x["movie"]
+        and total != 1
+    ):
+        raise ValueError("核对作品的类型或季集编号不一致")
+    valid = audit_sources(x)
+    link = next((row["quark"] for row in x["candidates"] if ref(row["quark"]) in valid), None)
+    if not link or not share(link):
+        raise ValueError("没有可验证的核对片源")
+    name = manual_folder(x)
+    season = None if x["movie"] else sn
+    try:
+        ensure_allowed(name, season, link)
+    except ValueError:
+        raise ValueError("该作品或季度已暂停下载")
+    return link, name, season
+
+
 def target(x):
     if not DOWNLOADS:
         raise ValueError("本机未启用下载")
+    if x.get("auditOnly"):
+        return audit_target(x)
     if x.get("infoOnly"):
         raise ValueError("分篇或特别篇，仅展示资料和片源")
     if not x["candidates"]:
@@ -118,7 +149,10 @@ def target(x):
     special = verified and not movie
     if verified:
         route = x["ids"][3]
-        if x.get("ep") != 1 or 1 not in x.get("proof", {}).get(ref(link), {}).values():
+        from shelf_links import audit_sources
+
+        evidence = x.get("proof", {}).get(ref(link)) or audit_sources(x).get(ref(link), {})
+        if x.get("ep") != 1 or 1 not in evidence.values():
             raise ValueError("缺少已核对的单片片源")
         if movie and route != f"movie/{x['tid']}":
             raise ValueError("剧场版编号待核对")
@@ -180,9 +214,13 @@ def target(x):
 
 
 def active(x, rows):
-    if x["movie"] or x.get("manualConfirmed"):
+    if x["movie"] or isolated(x):
         return False
-    codes = {share(i["quark"]) for i in x["candidates"]}
+    codes = {
+        share(i["quark"])
+        for i in x["candidates"]
+        if ref(i["quark"]) not in x.get("auditOnlyCodes", ())
+    }
     titles = {
         norm(
             re.sub(

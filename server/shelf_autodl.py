@@ -15,7 +15,7 @@ def film_choice(x, d, qscore=None, *, all_versions=False):
     from shelf_quality import annotate
 
     empty = [] if all_versions else None
-    if not d.get("scan_complete") or d.get("error"):
+    if x.get("auditOnly") or not d.get("scan_complete") or d.get("error"):
         return empty
     keys = {s for s in x["names"] if len(s) >= 3}
     keys |= {s[:-3] + "arc" for s in keys if s.isascii() and s.endswith("hen") and len(s) > 7}

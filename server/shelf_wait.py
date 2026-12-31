@@ -37,9 +37,9 @@ class SourceWatches:
         if k not in self.idx:
             raise Reject("未找到对应的作品")
         x = self.idx[k]
-        if x.get("manualConfirmed"):
-            raise Reject("人工确认的作品仅使用所选文件")
-        if x.get("verifiedExtra") and act in ("sourceAdd", "waitStart", "waitResume", "waitAuto"):
+        if x.get("manualConfirmed") or x.get("auditOnly"):
+            raise Reject("核对作品仅使用已确认的文件")
+        if (x.get("verifiedExtra") or x.get("auditProof") and act.startswith("wait")) and act in ("sourceAdd", "waitStart", "waitResume", "waitAuto"):
             raise Reject("附属作品仅使用已核对的单片片源")
         if act in ("sourceAdd", "sourceDrop"):
             self.prefs(req)
@@ -127,7 +127,7 @@ class SourceWatches:
         self.pending.set()
 
     def arm(self, k, eps, tried, pref, auto=True):
-        if not eps or self.idx.get(k, {}).get("manualConfirmed"):
+        if not eps or (self.idx.get(k, {}).get("manualConfirmed") or self.idx.get(k, {}).get("auditOnly") or self.idx.get(k, {}).get("auditProof")):
             return
         waits = self.current.setdefault("waiting", {})
         w = waits.setdefault(
@@ -145,7 +145,7 @@ class SourceWatches:
             j.get("versionId")
             or j.get("seriesOnly")
             or x.get("verifiedExtra")
-            or x.get("manualConfirmed")
+            or x.get("auditOnly") or x.get("auditProof") or x.get("manualConfirmed")
         ):
             return
         w = self.current.get("waiting", {}).get(k)
@@ -174,7 +174,7 @@ class SourceWatches:
             if (
                 k not in self.idx
                 or self.idx[k].get("verifiedExtra")
-                or self.idx[k].get("manualConfirmed")
+                or (self.idx[k].get("manualConfirmed") or self.idx[k].get("auditOnly") or self.idx[k].get("auditProof"))
             ):
                 continue
             l = self.info["library"].get(k, {})
@@ -202,7 +202,7 @@ class SourceWatches:
             w.update(next=now() + INTERVAL, status="checking")
 
     def checked(self, k, w, p):
-        if self.idx.get(k, {}).get("manualConfirmed"):
+        if (self.idx.get(k, {}).get("manualConfirmed") or self.idx.get(k, {}).get("auditOnly") or self.idx.get(k, {}).get("auditProof")):
             return
         if self.current.get("waiting", {}).get(k) is not w or w["paused"]:
             return

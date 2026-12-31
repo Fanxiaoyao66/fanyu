@@ -59,7 +59,7 @@ def request(tid, season):
 
 
 def names(x, numbers):
-    if x.get("manualConfirmed"):
+    if x.get("manualConfirmed") or x.get("auditOnly"):
         return {}
     try:
         tid = int(x["tid"])

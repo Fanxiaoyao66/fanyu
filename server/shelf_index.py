@@ -63,6 +63,10 @@ def private(idx, sel, sources, raw):
             x["proof"][code] = z["files"]
 
 
+    import shelf_audit
+    shelf_audit.private(idx, sources, urls, state, manual)
+
+
 def public(d, a, sel, added):
     import shelf_manual
 

@@ -122,6 +122,10 @@ def archiveindex():
     maldb = sqlite3.connect("file:mal.db?mode=ro&immutable=1", uri=True)
     maldb.execute("pragma trusted_schema=off")
     ma = {i: (a, n) for i, a, n in maldb.execute("select mal_id,anilist_id,title from anime_catalog")}
+    # These two former crosswalks point at an unrelated movie and a placeholder.
+    for bg_id, (al_id, mal_id) in {584833: (198720, 62987), 504950: (179706, 59369)}.items():
+        if bg_id in bg:
+            bg[bg_id].update(al=al_id, mal=mal_id)
     for k, r in bg.items():
         m = r.get("mal") or digits(ext.get(str(k)))
         r["mal"] = m

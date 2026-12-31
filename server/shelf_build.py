@@ -272,6 +272,9 @@ def run():
     lock = open(PR / "build.lock", "a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     d, jobs = index()
+    import shelf_audit
+
+    jobs.update(shelf_audit.load().get("images", {}))
 
     def publish():
         added = {

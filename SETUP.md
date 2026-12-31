@@ -145,6 +145,31 @@ Docker 镜像内置 Chromium 和定时任务，无需在 NAS 上安装浏览器�
 - **看候选**　「系列发现 → 待核对」默认按原作合并，切换「按疑点组」可逐组看。搜索框支持候选片名，也可以只筛选「较强线索」或「暂无候选片名」。
 - **读结果**　例如文件标记为 OAD 01–03，且同系列有一部三集 OAD，番屿会列出判断依据。较强线索仍需核对。相似度不能单独建立下载关联，压缩包、未读完的目录和有冲突的版本会保留疑点。
 
+### 批量核对与补源
+
+在「系列发现」可分别查看新增作品、已有作品补源、待核对和有修正的编号。覆盖集数以核对通过的集号去重统计，同一集可有多个版本。文件名、目录或大小变化后，番屿会重新验证片源。手动确认优先。
+
+Docker 管理员可在完成完整元数据更新、网盘巡检和「识别系列」后导出本机快照。导出文件含私有目录和文件名，请保存在本地。已存在的同名文件不会被覆盖。
+
+```sh
+docker compose exec -T fanyu python /app/server/shelf_audit_import.py export /data/private/review-plan.json
+```
+
+保留导出文件中的 `version`、`at` 和 `cases`。按本机目录核对后，填写以下两张映射表。
+
+- `works` 以 AniList 编号字符串为键。新增作品填写片名 `title`、年份 `year`、AniList 类型 `fmt`、集数 `ep` 和季号 `seasonNo`，可用 `owner` 指向原作的站内编号。年份、集数和季号使用整数。
+- `files` 以 `cases` 中的文件 `id` 为键。每条填写所属组的键 `caseId`、结论 `status` 和依据 `reason`。新增作品使用 `match`，`target` 填 AniList 编号。已有作品补源使用 `known`，`target` 填站内编号。两类均需填写正整数 `episode`，按季内集号计，单部电影用 1。确认的附属文件可标为 `extra`。不确定时保留 `check`，目录残缺用 `blocked`，也可暂不填写该文件。
+
+先运行 `check` 预览统计。发现快照过期时请重新导出核对。确认无误并备份持久卷后才运行 `apply`。最后一行可选，仅缓存封面。
+
+```sh
+docker compose exec -T fanyu python /app/server/shelf_audit_import.py check /data/private/review-plan.json
+docker compose exec -T fanyu python /app/server/shelf_audit_import.py apply /data/private/review-plan.json
+docker compose exec -T fanyu python /app/server/shelf_audit_import.py covers
+```
+
+结果保存在 `/data/private/audit-v1.json`，后续重建目录时沿用。导入不会转存网盘文件或创建下载任务。镜像不包含其他用户的审核记录。
+
 ### 手动核对和收录
 
 1. 从「系列发现」或作品详情进入「待核对」，点击「核对文件」。升级后若看不到按钮，请先完成一次「识别系列」。

@@ -474,7 +474,12 @@ def _transfer(ctl, x, l, mode, specific, pref, m, film_choice, version):
                     raise ValueError("path")
                 try:
                     ext = extract(
-                        stage, src, v, get_pws(v), manual=x.get("manualConfirmed") is True, run=run
+                        stage,
+                        src,
+                        v,
+                        get_pws(v),
+                        manual=isolated(x) or v.get("audited") is True,
+                        run=run,
                     )
                 except Cancelled:
                     raise
@@ -686,13 +691,13 @@ def execute(ctl, a, film_choice):
         or mode not in ("speed", "download" if season is None else "episode")
     ):
         return "denied"
-    if mode == "episode" and x.get("manualConfirmed") and ep not in x["manualEpisodes"]:
+    if mode == "episode" and isolated(x) and ep not in selected_episodes(x):
         return "denied"
     if season is None and mode not in ("speed", "preview", "download"):
         return "denied"
     pref = dict(quality=quality, group=group)
     if mode == "speed":
-        if not version or (x.get("manualConfirmed") and ep not in x["manualEpisodes"]):
+        if not version or (isolated(x) and ep not in selected_episodes(x)):
             return "denied"
         from shelf_probe import execute as probe_speed
 

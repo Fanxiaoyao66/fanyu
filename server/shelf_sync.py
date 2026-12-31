@@ -315,8 +315,8 @@ class State(SourceWatches):
                                 for n in disk(p, sn)
                                 if n > off
                                 and (
-                                    n - off in x["manualEpisodes"]
-                                    if x.get("manualConfirmed")
+                                    n - off in (x["auditEpisodes"] if x.get("auditOnly") else x["manualEpisodes"])
+                                    if x.get("manualConfirmed") or x.get("auditOnly")
                                     else sn != 0 or n == off + 1
                                 )
                             )
@@ -438,7 +438,12 @@ class State(SourceWatches):
             raise Reject(self.info["blocked"][k])
         x = self.idx[k]
         l = self.info["library"].get(k, {})
-        if (x.get("verifiedExtra") or x.get("manualConfirmed")) and (
+        if x.get("auditOnly") and (not x.get("auditEpisodes") or
+            mode == "episode" and req.get("ep") not in x["auditEpisodes"]):
+            raise Reject("该文件没有有效的核对记录，请刷新片源")
+        if x.get("auditProof") and (automatic or source_retry or req.get("auto")):
+            raise Reject("核对片源仅支持手动下载")
+        if (x.get("verifiedExtra") or x.get("manualConfirmed") or x.get("auditOnly")) and (
             automatic or source_retry or req.get("seriesOnly") or req.get("auto")
         ):
             raise Reject("附属作品请单独选择下载")
@@ -603,7 +608,7 @@ class State(SourceWatches):
             with self.scanlock:
                 x = self.idx[k]
                 if x["movie"]:
-                    if x.get("verifiedExtra") or x.get("manualConfirmed"):
+                    if x.get("verifiedExtra") or x.get("manualConfirmed") or x.get("auditOnly"):
                         _, name, _ = target(x)
                         folder = MOV / name
                         if folder.is_symlink() or folder.resolve().parent != MOV.resolve():
