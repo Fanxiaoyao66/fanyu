@@ -37,6 +37,8 @@ class SourceWatches:
         if k not in self.idx:
             raise Reject("未找到对应的作品")
         x = self.idx[k]
+        if x.get("verifiedExtra") and act in ("sourceAdd", "waitStart", "waitResume", "waitAuto"):
+            raise Reject("附属作品仅使用已核对的单片片源")
         if act in ("sourceAdd", "sourceDrop"):
             self.prefs(req)
             if self.current["jobs"].get(k, {}).get("stage") in ("queued", "running"):
@@ -135,7 +137,7 @@ class SourceWatches:
             w["status"] = "need_new" if w["tried"] else "waiting"
 
     def after_source_job(self, k, j, v):
-        if j.get("seriesOnly"):
+        if j.get("seriesOnly") or self.idx.get(k, {}).get("verifiedExtra"):
             return
         w = self.current.get("waiting", {}).get(k)
         if j.get("sourceRetry") and not w:
@@ -155,7 +157,7 @@ class SourceWatches:
             return
         waits = self.current.get("waiting", {})
         for k, w in sorted(list(waits.items()), key=lambda item: item[1]["next"]):
-            if k not in self.idx:
+            if k not in self.idx or self.idx[k].get("verifiedExtra"):
                 continue
             l = self.info["library"].get(k, {})
             have = {e[0] for e in l.get("episodes", [])} | set(l.get("disk", []))

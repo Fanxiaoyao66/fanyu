@@ -335,6 +335,7 @@ const editing=new Set(),drafts=new Map(),inspected=new Set()
    if(arc.length)html+='<small>压缩包只经 7-Zip 提取并校验视频，不运行 EXE。校验失败会尝试其他候选。</small>'
    if(p.releases?.length)html+='<small class="releaseNames">'+esc(p.releases.join(' / '))+'</small>'
   }
+  if(x.verifiedExtra)return p?.available?html+'</div>':''
   if(!busy||extra.length||report.length){
    const expanded=editing.has(id)
    html+='<div class="srcActions">'+(!busy?'<button class="textbtn" data-edit-source="'+id+'" aria-expanded="'+expanded+'">'+(expanded?'收起添加框':'＋ 添加备用片源')+'</button>':'')
@@ -370,7 +371,7 @@ const editing=new Set(),drafts=new Map(),inspected=new Set()
  }
 
  function episodes(x,l,p,j,ok){
-  if(l?.movie||x.fmt==='MOVIE'||x.ids[3]?.startsWith('movie/'))return ''
+  if(x.verifiedExtra||l?.movie||x.fmt==='MOVIE'||x.ids[3]?.startsWith('movie/'))return ''
   const map=new Map((l?.episodes||[]).map(r=>[r[0],r])),nas=new Set(l?.disk||[]),gaps=new Set(l?.missing||[]),avail=new Set(p?.available||[])
   const v=j?.progress||{},sending=new Set(j?.stage==='running'?v.active:[])
   const units=new Map((v.items||[]).map(a=>[a.ep,a]))
@@ -419,7 +420,7 @@ const editing=new Set(),drafts=new Map(),inspected=new Set()
  function actions(x){
   if(!state)return '<button class="markBtn" data-account="connect">'+icon('library')+'连接个人片库，查看进度或下载</button>'
   const id=x.id,l=item(id),job=state.jobs[id],reason=state.blocked[id],follow=state.following.includes(String(id)),pref=settings(id)
-  const film=l?.movie||x.ids[3]?.startsWith('movie/')||x.fmt==='MOVIE'
+  const film=x.verifiedExtra||l?.movie||x.ids[3]?.startsWith('movie/')||x.fmt==='MOVIE'
   const pv=state.preview?.[id],p=pv?.loading||pv?.quality===pref.quality&&pv?.group===pref.group.trim()?pv:null
   const busy=['queued','running'].includes(job?.stage)
   const singles=job?.mode==='episode'&&!!job.progress?.items
@@ -430,12 +431,12 @@ const editing=new Set(),drafts=new Map(),inspected=new Set()
   if(reason&&(!l||!film))label+=(label?' · ':'')+reason
   if(follow)label+=' · 夸克追更中'
   if(manual(id))label+=' · 手动标记看过'
-  if(!label)label=state.error||'点选即提交，可连续选择多集'
+  if(!label)label=state.error||(x.verifiedExtra?'仅下载当前'+x.kind+'，不含同系列其他作品':'点选即提交，可连续选择多集')
   let button='',options=''
   const fill=p?.available?missing.filter(n=>p.available.includes(n)).length:missing.length
   if(ok&&missing.length&&!fill)button=state.waiting?.[id]?'<button class="markBtn" data-account="sources">查看等待列表</button>':'<button class="nasBtn" data-wait="waitStart" data-id="'+id+'" data-auto="yes">等源并自动补齐</button>'
   else if(ok&&missing.length)button='<button class="nasBtn" data-repair="'+id+'">'+icon('download')+(fill===missing.length?'一键补齐 '+fill:'补 '+fill+' 集，等 '+(missing.length-fill))+' 集</button>'
-  else if(ok&&!follow&&(!l||!film&&x.st==='RELEASING'))button='<button class="nasBtn" data-download="'+id+'">'+icon('download')+(l?'下载更新':pref.auto?'下载并追更':'下载到 NAS')+'</button>'
+  else if(ok&&!follow&&(!l||!film&&x.st==='RELEASING'))button='<button class="nasBtn" data-download="'+id+'">'+icon('download')+(x.verifiedExtra?'下载'+esc(x.kind):l?'下载更新':pref.auto?'下载并追更':'下载到 NAS')+'</button>'
   if(busy&&singles)button='<span class="markBtn singleActive">'+icon('download')+'已选 '+((job.progress.active?.length||0)+(job.progress.queued?.length||0))+' 集</span>'
   if(job?.stage==='queued'&&!singles)button='<button class="markBtn" data-cancel="'+id+'">撤回下载</button>'
   if(job?.auto)button+='<button class="markBtn" data-unfollow="'+id+'">停止追更</button>'
@@ -872,7 +873,7 @@ function plan(rows){
  if(!state||state.error||!state.time)return []
  return rows.filter(v=>{
   const id=v.id,l=item(id)
-  return v.seasonNo&&v.st==='FINISHED'&&v.ep>0&&!v.infoOnly&&!state.blocked[id]&&!state.jobs[id]?.auto&&!pending(state.jobs[id])&&!state.following.includes(String(id))&&!state.waiting?.[id]&&(!l||l.missing?.length)&&!l?.mixed&&(!v.coverage||!l||l.missing.some(n=>v.coverage.includes(n)))
+  return !v.verifiedExtra&&v.seasonNo&&v.st==='FINISHED'&&v.ep>0&&!v.infoOnly&&!state.blocked[id]&&!state.jobs[id]?.auto&&!pending(state.jobs[id])&&!state.following.includes(String(id))&&!state.waiting?.[id]&&(!l||l.missing?.length)&&!l?.mixed&&(!v.coverage||!l||l.missing.some(n=>v.coverage.includes(n)))
  }).map(v=>({v,mode:item(v.id)?'repair':'download',n:item(v.id)?.missing?.length||v.ep}))
 }
 async function batch(rows){

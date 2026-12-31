@@ -51,7 +51,7 @@ def catalog():
         x["tid"] = m[2] if m else None
         x["sn"] = int(m[3]) if m and m[3] is not None else 1
         x["first"] = int(m[4]) if m and m[4] else 1
-        x["sourceSn"] = int(sel.get(id, {}).get("sn") or 0)
+        x["sourceSn"] = 0 if x.get("verifiedExtra") else int(sel.get(id, {}).get("sn") or 0)
         x["season"] = x["sourceSn"] or x["sn"]
         x["end"] = None
         x["candidates"] = sources[id]

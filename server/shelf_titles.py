@@ -61,7 +61,7 @@ def names(x, numbers):
         tid = int(x["tid"])
         sn = int(x["sn"])
         first = int(x.get("first") or 1)
-        if tid <= 0 or sn <= 0 or first <= 0:
+        if tid <= 0 or sn < 0 or (sn == 0 and not x.get("verifiedExtra")) or first <= 0:
             return {}
         if sn != int(x.get("season") or sn) and first == 1:
             return {}

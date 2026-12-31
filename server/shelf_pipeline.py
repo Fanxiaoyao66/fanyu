@@ -189,6 +189,21 @@ def adjust(m, n, v, old=None, attempt=0):
         m.out("switching" if old else "saving")
 
 
+def pick_files(batch):
+    first = batch[0]
+    spec = dict(
+        link=first["link"],
+        folder=first["folder"],
+        files=[[v[a] for a in ("fid", "name", "size")] for v in batch],
+    )
+    return qapi("shelf-pick", body=spec)
+
+
+def account_url(fid):
+    row = qapi("urls", fid, timeout=55)
+    return row["urls"][fid], row["cookie"] + "; " + (row.get("dlcookies", {}).get(fid) or "")
+
+
 def transfer(ctl, x, l, mode, specific, pref, m):
     _, name, sn, off, path = layout(x, l)
     pool, report = pool_for(x, **pref)
@@ -235,8 +250,7 @@ def transfer(ctl, x, l, mode, specific, pref, m):
         arc = v["kind"] == "archive"
 
         def resolve():
-            row = qapi("urls", fid, timeout=55)
-            return row["urls"][fid], row["cookie"] + "; " + (row.get("dlcookies", {}).get(fid) or "")
+            return account_url(fid)
 
         stem = "%s - S%02dE%02d" % (name, sn, n + off)
         stage = path / (".fanyu-" + hashlib.sha256((fid + stem).encode()).hexdigest()[:24] + ".stage")
@@ -299,14 +313,9 @@ def transfer(ctl, x, l, mode, specific, pref, m):
 
     def save_batch(batch):
         first = batch[0]
-        spec = dict(
-            link=first["link"],
-            folder=first["folder"],
-            files=[[v[a] for a in ("fid", "name", "size")] for v in batch],
-        )
         ensure_allowed(name, sn, public_part(first["link"]))
         try:
-            return qapi("shelf-pick", body=spec)
+            return pick_files(batch)
         except Exception:
             return {}
 
@@ -385,7 +394,8 @@ def transfer(ctl, x, l, mode, specific, pref, m):
                     tasks.append(ex.submit(work, n, saved.get(str(pool[n][0]["fid"])), len(chunk) > 1))
         for task in tasks:
             task.result()
-    if published:
+    # Episode numbers in mixed folders can belong to the TV run instead.
+    if published and not x.get("verifiedExtra"):
         m.out("subtitles")
         used = collections.defaultdict(list)
         for dst, v in published.values():
@@ -430,8 +440,19 @@ def film_transfer(ctl, x, l, pref, m, film_choice, name):
         adjust(m, 1, v, last, i)
         last = v
         details = {}
+        saved = None
+        if x.get("verifiedExtra"):
+            # movieget chooses the largest video in a folder, which may be another film.
+            try:
+                saved = pick_files([v])[str(v["fid"])]
+                if not saved.get("fid") or saved["size"] != v["size"]:
+                    continue
+            except Exception:
+                continue
 
         def resolve():
+            if saved:
+                return account_url(str(saved["fid"]))
             details.update(qapi("movieget", link, v["folder"]))
             video = details["video"]
             if video["name"] != v["name"]:
@@ -445,9 +466,10 @@ def film_transfer(ctl, x, l, pref, m, film_choice, name):
                 resolve,
                 final,
                 v["size"],
-                v["fid"],
+                str(saved["fid"]) if saved else v["fid"],
                 ctl.UA_DL,
                 kind="movie",
+                md5=saved.get("md5") if saved else "",
                 cb=m.tick(1),
                 check=lambda: not on_disk(name, None),
             )
@@ -470,7 +492,9 @@ def execute(ctl, a, film_choice):
     if not x:
         return "denied"
     link, name, season = target(x)
-    if flags.get("link") != link or flags.get("season") != (str(season) if season else None):
+    if flags.get("link") != link or flags.get("season") != (
+        str(season) if season is not None else None
+    ):
         return "denied"
     if "--shelf-check" in a:
         return "ready_movie" if x["movie"] else "ready_season"
@@ -489,11 +513,11 @@ def execute(ctl, a, film_choice):
         or not re.fullmatch(r"[\w \u4e00-\u9fff.+&-]{0,32}", group)
     ):
         return "denied"
-    if not season and mode not in ("preview", "download"):
+    if season is None and mode not in ("preview", "download"):
         return "denied"
     pref = dict(quality=quality, group=group)
     if mode == "preview":
-        v = profile(k, x, l, **pref, ttl=45, film_choice=film_choice if not season else None)
+        v = profile(k, x, l, **pref, ttl=45, film_choice=film_choice if season is None else None)
         print("SHELF_PREVIEW=" + json.dumps(v, ensure_ascii=False), flush=True)
         return "preview"
     if (
@@ -505,7 +529,7 @@ def execute(ctl, a, film_choice):
     m = Meter(k + (".e%d" % ep if mode == "episode" else ""), run)
     code = "failed"
     try:
-        if season:
+        if season is not None:
             code = transfer(ctl, x, l, mode, [ep], pref, m)
         elif l or on_disk(name, None):
             code = "owned"

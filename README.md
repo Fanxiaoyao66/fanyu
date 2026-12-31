@@ -51,6 +51,10 @@ docker compose logs fanyu
 
 <p align="center"><a href="assets/screenshots/detail.jpg"><img src="assets/screenshots/detail.jpg" width="720" alt="葬送的芙莉莲详情，系列分季、Jellyfin 分集进度和补集入口"></a></p>
 
+### 从正片找到 OVA 和剧场版
+
+开启[网盘巡检与系列发现](SETUP.md#ova特别篇与剧场版)后，番屿会从同一分享中识别相关作品。比如打开《紫罗兰永恒花园》，在「系列作品」里可以分别查看 OVA、2019 年外传和 2020 年剧场版。点击对应卡片可预览片源、单独下载。「补齐系列」只处理正片季度，不会顺带下载这些作品。
+
 ### 按年份、题材和口味找番
 
 可以只选一个内容标记，也可以叠加年份区间、作品形式、评分、观看状态和多个 AI 标签。比如先选 2015 至 2025 年，再从「成长与选择」里挑「逆境成长」。

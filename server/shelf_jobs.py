@@ -2,6 +2,7 @@ from shelf_match import *
 from settings import quark_cmd, EMBEDDED
 import sys, subprocess, os
 from download_guard import canonical_name, ensure_allowed, owned_seasons, requested_season
+from shelf_links import ref
 
 
 def tasks():
@@ -40,13 +41,39 @@ def target(x):
     movie = x["movie"]
     if not x["tid"] or not x.get("conf") or x["conf"] < 0.6:
         raise ValueError("作品身份待核对")
-    if not movie and (x["sn"] == 0 or x["fmt"] in ("MOVIE", "SPECIAL", "MUSIC", "OVA")):
+    verified = x.get("verifiedExtra") is True
+    special = verified and not movie
+    if verified:
+        route = x["ids"][3]
+        if x.get("ep") != 1 or 1 not in x.get("proof", {}).get(ref(link), {}).values():
+            raise ValueError("缺少已核对的单片片源")
+        if movie and route != f"movie/{x['tid']}":
+            raise ValueError("剧场版编号待核对")
+        if special and (
+            x["sn"] != 0
+            or x["season"] != 0
+            or not 1 <= x["first"] <= 3000
+            or not x.get("parentName")
+            or route != f"tv/{x['tid']}/season/0/episode/{x['first']}"
+        ):
+            raise ValueError("特别篇集号或所属剧集待核对")
+    if (
+        not movie
+        and not special
+        and (x["sn"] == 0 or x["fmt"] in ("MOVIE", "SPECIAL", "MUSIC", "OVA"))
+    ):
         raise ValueError("特别篇或版本需要核对")
     if movie and x["fmt"] in ("TV", "TV_SHORT", "ONA", "WEB") and (x.get("ep") or 0) > 1:
         raise ValueError("电影与剧集标记冲突")
-    if not movie and x["first"] > 1 and x["sourceSn"] < 2 and re.search("部分|篇|半|Part|part", x["n"]):
+    if (
+        not movie
+        and not special
+        and x["first"] > 1
+        and x["sourceSn"] < 2
+        and re.search("部分|篇|半|Part|part", x["n"])
+    ):
         raise ValueError("分篇集号需要核对")
-    if not movie and x["season"] < 1:
+    if not movie and not special and x["season"] < 1:
         raise ValueError("季号待核对")
     if x.get("date") and x["date"][:10] > datetime.date.today().isoformat():
         raise ValueError("尚未播出")
@@ -55,6 +82,9 @@ def target(x):
         if re.fullmatch(r"[12][0-9]{3}", x.get("year", "")):
             name += " (" + x["year"] + ")"
         season = None
+    elif special:
+        season = 0
+        name = canonical_name(x["parentName"], link, TV)
     else:
         season = x["season"]
         try:
@@ -95,7 +125,7 @@ def active(x, rows):
 
 
 def on_disk(name, season):
-    if season:
+    if season is not None:
         return season in owned_seasons(TV, name)
     path = MOV / name
     return path.exists() and any(
@@ -109,7 +139,7 @@ def on_disk(name, season):
 def args(k, x):
     link, name, sn = target(x)
     a = [sys.executable, CTL, "autodl", "--link", link, "--shelf-id", k]
-    if sn:
+    if sn is not None:
         a += ["--season", str(sn)]
     return a
 

@@ -22,10 +22,17 @@ class Client:
         # Only refresh a season whose exact container path and provider id were matched.
         if not self.token or not files:
             return False
-        root = JF_ROOT / folder / ("Season %02d" % season)
-        if root.parent.parent != JF_ROOT or folder in ("", "..", "."):
+        if folder in ("", "..", ".") or Path(folder).name != folder:
             return False
-        sid = getattr(self, "show_paths", {}).get((str(root.parent), str(tid)))
+        if season is None:
+            # Only infer movie mappings for the shared parent used by Compose.
+            if TV.parent != MOV.parent or TV.name != JF_ROOT.name:
+                return False
+            root = JF_ROOT.parent / MOV.name / folder
+            sid = None
+        else:
+            root = JF_ROOT / folder / ("Season %02d" % season)
+            sid = getattr(self, "show_paths", {}).get((str(root.parent), str(tid)))
         reqpath = "/Library/Media/Updated"
         body = json.dumps(
             {"Updates": [{"Path": str(root / f.name), "UpdateType": "Created"} for f in files]}
@@ -72,7 +79,9 @@ class Client:
                         ParentId=v["Id"],
                         Recursive="true",
                         IncludeItemTypes=kind,
-                        Fields="SeriesId" if kind == "Episode" else "ProviderIds,OriginalTitle,Path",
+                        Fields="SeriesId"
+                        if kind == "Episode"
+                        else "ProviderIds,OriginalTitle,Path",
                         EnableImages="false",
                         EnableUserData="true",
                         SortBy="SortName",
@@ -96,7 +105,10 @@ class Client:
             if JF_TV not in views:
                 raise ValueError("Missing Jellyfin TV library")
             movies = [
-                movie for name in JF_MOVIES if name in views for movie in fetch(views[name], "Movie")
+                movie
+                for name in JF_MOVIES
+                if name in views
+                for movie in fetch(views[name], "Movie")
             ]
             shows = fetch(views[JF_TV], "Series")
             episodes = fetch(views[JF_TV], "Episode")

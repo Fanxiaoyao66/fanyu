@@ -125,7 +125,9 @@ class State(SourceWatches):
                 return not unavailable
             except Exception as e:
                 with self.mutex:
-                    self.error = str(e) if isinstance(e, Reject) else "Jellyfin 同步失败，保留上次结果"
+                    self.error = (
+                        str(e) if isinstance(e, Reject) else "Jellyfin 同步失败，保留上次结果"
+                    )
                 print("scan", type(e).__name__, flush=True)
                 return False
 
@@ -290,7 +292,11 @@ class State(SourceWatches):
                     if not l and goal:
                         try:
                             _, _, sn, off, p = layout(x, l)
-                            have = sorted(n - off for n in disk(p, sn) if n > off)
+                            have = sorted(
+                                n - off
+                                for n in disk(p, sn)
+                                if n > off and (sn != 0 or n == off + 1)
+                            )
                             if have:
                                 l = dict(
                                     episodes=[],
@@ -367,6 +373,10 @@ class State(SourceWatches):
             raise Reject(self.info["blocked"][k])
         x = self.idx[k]
         l = self.info["library"].get(k, {})
+        if x.get("verifiedExtra") and (
+            automatic or source_retry or req.get("seriesOnly") or req.get("auto")
+        ):
+            raise Reject("附属作品请单独选择下载")
         ep = req.get("ep", 0) if mode == "episode" else 0
         if x["movie"] and (l or mode != "download"):
             raise Reject("已在库中或类型不符")
@@ -498,6 +508,21 @@ class State(SourceWatches):
             with self.scanlock:
                 x = self.idx[k]
                 if x["movie"]:
+                    if x.get("verifiedExtra"):
+                        _, name, _ = target(x)
+                        folder = MOV / name
+                        if folder.is_symlink() or folder.resolve().parent != MOV.resolve():
+                            return
+                        files = [
+                            f
+                            for f in folder.iterdir()
+                            if f.stem == name
+                            and VIDEO.search(f.name)
+                            and not f.is_symlink()
+                            and f.is_file()
+                        ]
+                        if len(files) == 1:
+                            self.jf.refresh_import(x["tid"], None, name, files)
                     return
                 _, name, sn, off, path = layout(x, self.info["library"].get(k, {}))
                 actual = disk(path, sn)
@@ -578,6 +603,7 @@ class State(SourceWatches):
         if mgr and act in ("catalogHistory", "catalogRefresh", "catalogRollback"):
             if act == "catalogHistory":
                 import kdocs_sync
+
                 return 200, kdocs_sync.history(req, mgr.config["kdocs"])
             if act == "catalogRollback":
                 if req.get("confirm") is not True:

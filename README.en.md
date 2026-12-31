@@ -28,6 +28,10 @@ You can also import [compose.nas.yaml](https://raw.githubusercontent.com/Fanxiao
 
 Keep `/data` private. Integration credentials are stored locally in plaintext. Use an HTTPS reverse proxy for remote access, preserve the browser's Host and Origin and set `FANYU_HOSTS` to your domain name. Avoid forwarding the HTTP port to the internet.
 
+### OVAs, specials and films
+
+After a full metadata refresh and a read-only share scan, run **识别系列** to find related releases. Open **系列作品** on a show's detail page to preview and download each verified title separately. A season batch skips these extras. Fanyu checks the individual file inside a shared folder and keeps verified TV specials in Jellyfin's `Season 00`. See the [matching rules](SETUP.md#ova特别篇与剧场版).
+
 ## Library and playback
 
 After connecting Jellyfin, open **我的片库** to browse movies and series in a full-page grid or list. Search and sort your library, then click a cover to resume playback. The home carousel selects up to ten titles each day using favorites, recent visits, viewing activity and tags.

@@ -91,8 +91,49 @@ def verified_probe(x, url, d):
     return dict(d, folders=folders)
 
 
+def verified_videos(d, proof, quality, group):
+    """Only individual videos bound to this work by the private inventory."""
+    if not proof or not d.get("scan_complete") or d.get("error"):
+        return {}
+    picked = {}
+    for f in d["folders"]:
+        folder = str(f["fid"])
+        if not re.fullmatch("[a-zA-Z0-9_-]+", folder):
+            continue
+        for v in f["files"]:
+            title, size = v["name"], v.get("size", 0)
+            if (
+                v["kind"] != "video"
+                or size <= 0
+                or not re.search(r"\.(mkv|mp4|avi|mov|m4v|ts)$", title, re.I)
+            ):
+                continue
+            fid = str(v["fid"])
+            key = ref(f["path"] + "\0" + title + "\0" + str(size))
+            if proof.get(key) != 1 or not re.fullmatch("[a-zA-Z0-9_-]+", fid):
+                continue
+            if key in picked:
+                return {}  # Same path, title and size no longer identify a unique file.
+            label = f["path"].rsplit("/", 1)[-1] + " " + title
+            chinese = bool(
+                re.search(
+                    r"简[中体繁日]?|繁[中体日]?|内嵌|内封|双语|中文|chs|cht|gbjp|scjp|(?<![a-z])(?:sc|gb|big5|zh)(?![a-z])",
+                    label,
+                    re.I,
+                )
+            )
+            rank = (score(label, quality, group) + (40 if chinese else 0), size)
+            picked[key] = dict(v, folder=folder, label=title, rank=rank, number=1)
+    return {1: list(picked.values())} if picked else {}
+
+
 def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None):
-    refs = list(entries(x, configured(x["id"])))
+    verified = x.get("verifiedExtra") is True
+    refs = list(entries(x, [] if verified else configured(x["id"])))
+    if verified:
+        refs = [
+            (url, False) for url, extra in refs if not extra and x.get("proof", {}).get(ref(url))
+        ]
 
     def inspect(row):
         url, extra = row
@@ -108,7 +149,9 @@ def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None):
             return {}, "unavailable"
         try:
             d = verified_probe(x, url, d)
-            if film_choice:
+            if verified:
+                options = verified_videos(d, x["proof"][ref(url)], quality, group)
+            elif film_choice:
                 pair = film_choice(x, d, lambda b: score(b, quality, group))
                 options = {}
                 if pair:

@@ -62,7 +62,8 @@ items.forEach(x=>{
  x.labels=Object.keys(x.t).sort((a,b)=>x.t[b][0]-x.t[a][0]);x.labels.forEach(t=>alltags.add(t))
  const sn=x.seasonNo,root=x.n.replace(/[【】]/g,'').replace(/\s*(?:第\s*[一二三四五六七八九十\d]+\s*[季期]|第\s*\d+\s*部分|S\d+)\s*$/i,'')
  const aliases=sn&&x.seriesKey?[root+' S'+sn,root+' S'+String(sn).padStart(2,'0'),root+' 第'+sn+'季',root+' 第'+('零一二三四五六七八九十'[sn]||sn)+'季']:[]
- x.nameSearch=normalize([x.n,x.j,...x.alt,...aliases,'bgm:'+x.id].join('|'))
+ if(x.verifiedExtra&&x.parentName)aliases.push(x.parentName,x.parentName+' '+x.kind)
+ x.nameSearch=normalize([x.n,x.j,...x.alt,...aliases,(x.ids[2]?'bgm:'+x.ids[2]:'anilist:'+x.ids[0])].join('|'))
  x.search=normalize([...x.genres,...x.g.filter(g=>g!=='Hentai'&&g!=='Ecchi'),...x.labels,x.year,...x.cast.map(c=>c[0]),...x.studio,welfare[x.wt],levels[x.lvl]].join('|'))
  const pos=priorities.indexOf(x.id)
  x.best=pos>=0?500-pos:(x.s||0)+x.c*4+Math.min(5,Math.max(0,(Number(x.year||0)-2018)*.65))
@@ -598,7 +599,7 @@ const sites=['AniList','MyAnimeList','Bangumi','TMDB'],urls=['https://anilist.co
 const ext=' target="_blank" rel="noreferrer noopener"'
 function ratings(x){
  return '<div class="ratings">'+x.r.map(([s,n,date,scope],i)=>{
-  const id=String(x.ids[i]||''),link=/^(?:\d+|(?:tv|movie)\/\d+(?:\/season\/\d+)?)$/.test(id)
+  const id=String(x.ids[i]||''),link=/^(?:\d+|(?:tv|movie)\/\d+(?:\/season\/\d+(?:\/episode\/\d+)?)?)$/.test(id)
   const content='<strong>'+sites[i]+(link?icon('link'):'')+'</strong><b>'+(s&&n?Number(s.toFixed(2)):'—')+' <small>/ '+(i===0?100:10)+'</small></b><small>'+(s&&n?fmt(n)+' 人评分':'暂无有效评分')+'</small><small>'+esc(date||'')+'</small><small>'+(scope==='series'?'全剧参考':scope==='segment'?'分篇参考':s&&n?'计入综合分':'')+'</small>'
   return link?'<a class="rating" href="'+urls[i]+id+'"'+ext+'>'+content+'</a>':'<div class="rating">'+content+'</div>'
  }).join('')+'</div>'
@@ -607,7 +608,7 @@ function info(x){
  let syn=esc(x.intro)||(D.starter?'当前使用精简索引。运行元数据更新后可显示简介和角色资料。':'暂无剧情简介。')
  const cut=x.intro.length>225
  if(cut)syn=esc(x.intro.slice(0,218))+'… <button id="readall" class="textbtn">展开全文</button>'
- return '<h3>剧情简介　<small>'+esc(x.source||'')+'</small></h3><p id="summary">'+syn+'</p><h3>四站评分</h3>'+ratings(x)+'<p class="note">各站评分人数可能重合。全剧分和分篇分仅供参考，不计入本季综合分。</p><h3>作品资料</h3><p>'+[x.date&&'开播日期　'+esc(x.date),x.studio.length&&'动画制作　'+esc(x.studio.join(' / ')),x.dur&&'时长　'+esc(x.dur)+' 分钟','统一编号　bgm:'+x.id+'　 匹配把握'+grade(x.conf),x.alt.length&&'别名　'+esc(x.alt.join(' / '))].filter(Boolean).join('<br>')+'</p>'+(x.flags.length?'<h3>内容标记　<small>'+esc([x.lvl>=2?levels[x.lvl]:'',welfare[x.wt],x.disputed?'分级有争议':''].filter(Boolean).join(' · '))+'</small></h3><p>'+esc(x.flags.join('　 /　 '))+'</p><p class="note">按作品条目判断，不能确认当前文件的剪辑版本。单独的成人标记或用户标签不足以判为里番。</p>':'')
+ return '<h3>剧情简介　<small>'+esc(x.source||'')+'</small></h3><p id="summary">'+syn+'</p><h3>四站评分</h3>'+ratings(x)+'<p class="note">各站评分人数可能重合。全剧分和分篇分仅供参考，不计入本季综合分。</p><h3>作品资料</h3><p>'+[x.date&&'开播日期　'+esc(x.date),x.studio.length&&'动画制作　'+esc(x.studio.join(' / ')),x.dur&&'时长　'+esc(x.dur)+' 分钟','统一编号　'+(x.ids[2]?'bgm:'+x.ids[2]:'anilist:'+x.ids[0])+'　 匹配把握'+grade(x.conf),x.alt.length&&'别名　'+esc(x.alt.join(' / '))].filter(Boolean).join('<br>')+'</p>'+(x.flags.length?'<h3>内容标记　<small>'+esc([x.lvl>=2?levels[x.lvl]:'',welfare[x.wt],x.disputed?'分级有争议':''].filter(Boolean).join(' · '))+'</small></h3><p>'+esc(x.flags.join('　 /　 '))+'</p><p class="note">按作品条目判断，不能确认当前文件的剪辑版本。单独的成人标记或用户标签不足以判为里番。</p>':'')
 }
 function tabBody(index){
  tab=index
@@ -676,16 +677,22 @@ function seasons(x,refresh=false){
   el=document.createElement('section');el.id='seriesBox';el.setAttribute('aria-label','系列作品')
   document.querySelector('.profile').after(el)
  }
+ const mixed=arr.some(v=>v.verifiedExtra)
  const lines=arr.map(v=>{
   const lib=personal.season?.(v.id)
   const have=lib?.total||0,watched=lib?.done?'已看完':lib?.seen?'看过':lib?.count?'已看 '+lib.count+' 集':'未看'
   const cov=v.coverage?.length,goal=v.ep||0
   const avail=cov?'片源 '+cov+(goal?' / '+goal:'')+' 集':goal?'共 '+goal+' 集 · 待核对':'片源待核对'
+  if(mixed){
+   const status=v.verifiedExtra?(have?'已入库':cov?'片源已核对':'片源待核对'):lib?'入库 '+have+(goal?' / '+goal:'')+' 集':avail
+   const sub=[status,lib?watched:''].filter(Boolean).join(' · ')
+   return '<button type="button" class="sCard" data-open="'+v.id+'" '+(v===x?'aria-current="true" disabled':'')+' title="'+esc(v.n)+'"><span><b>'+esc(seasonTitle(v))+'</b><small>'+esc(v.year)+'</small></span><strong>'+esc(v.n)+'</strong><small>'+esc(sub)+'</small></button>'
+  }
   return '<button class="sCard" data-open="'+v.id+'" '+(v===x?'aria-current="true" disabled':'')+' title="'+esc(v.n)+'"><span><b>'+esc(seasonTitle(v))+'</b><small>'+esc(v.year)+'</small></span><strong>'+esc(avail)+'</strong><small>'+esc(lib?'入库 '+have+' · '+watched:v.discovered?'网盘补录':'查看详情')+'</small></button>'
  }).join('')
  const eligible=personal.plan?.(arr)||[]
  const note=x.coverage?.length?'<div class="sFoot"><span>'+esc(x.discovered?'自动补录 · ':'')+esc(x.shareCount)+' 个分享 · '+(x.seasonNo?'片源第 '+esc(ranges(x.coverage))+' 集':'已定位片源')+(x.infoOnly?' · 仅展示资料':'')+'</span></div>':''
- const html='<header><b>'+icon('library')+' 系列作品 <small>'+arr.length+'</small></b>'+(eligible.length>1?'<button type="button" class="textbtn" data-batch="'+x.id+'">补齐系列</button>':'')+'<button type="button" class="textbtn" data-discover="true">系列发现 '+icon('right')+'</button></header><div class="sCards">'+lines+'</div>'+note
+ const html='<header><b>'+icon('library')+' 系列作品 <small>'+arr.length+'</small></b>'+(!x.verifiedExtra&&eligible.length>1?'<button type="button" class="textbtn" data-batch="'+x.id+'">'+(mixed?'补齐正片':'补齐系列')+'</button>':'')+'<button type="button" class="textbtn" data-discover="true">系列发现 '+icon('right')+'</button></header><div class="sCards'+(mixed?' sMix':'')+'">'+lines+'</div>'+note
  if(el.lastRender===html)return
  el.lastRender=html;el.innerHTML=html
 }

@@ -7,6 +7,7 @@ from shelf_links import ref
 from shelf_crawl import HOME, sources as links, kind
 from shelf_episodes import season_hints, epnum
 from shelf_build import fetch_info
+import shelf_companions as extras
 
 META = DATA / "anime-meta"
 sys.path.insert(0, str(Path(__file__).resolve().parent / "metadata"))
@@ -42,7 +43,11 @@ def fmt(blob):
 @M.functools.lru_cache(None)
 def tm_seasons(code):
     p = META / "cache" / ("tv_" + code + ".json")
-    return {sn: count for sn, date, count in load(p).get("seasons", []) if count} if p.is_file() else {}
+    return (
+        {sn: count for sn, date, count in load(p).get("seasons", []) if count}
+        if p.is_file()
+        else {}
+    )
 
 
 def season(q):
@@ -81,7 +86,9 @@ def valid(q, al):
 def titles(q):
     names = [q.get("cn"), q.get("jp"), q.get("title")] + q.get("alias", [])[:24]
     return {
-        M.norm(v) for v in names if v and len(M.norm(v)) >= (3 if re.search("[一-龥ぁ-ヿ]", v) else 6)
+        M.norm(v)
+        for v in names
+        if v and len(M.norm(v)) >= (3 if re.search("[一-龥ぁ-ヿ]", v) else 6)
     }
 
 
@@ -234,7 +241,9 @@ def segments(qs, owner, unit, infos):
         if a.get("format") not in tv or not a.get("episodes"):
             continue
         # A numbered sequel (e.g. Oshi no Ko S2) is distinct from a split cour.
-        if r[2] and not re.search(r"部分|クール|Part|下半|后半|後半", q["cn"] + " " + q["jp"], re.I):
+        if r[2] and not re.search(
+            r"部分|クール|Part|下半|后半|後半", q["cn"] + " " + q["jp"], re.I
+        ):
             continue
         first = int(r[2] or 1)
         if first in parts:
@@ -292,10 +301,13 @@ def resolve(snapshots, owners, selected):
             "memory_limit": "300MB",
         },
     )
+    films = {}
     wanted = {q.get("al") for q in selected.values()}
     cur = con.execute("select id,payload from public.anilist_catalog")
     while rows := cur.fetchmany(128):
         for code, blob in rows:
+            if al.get(str(code), {}).get("fmt") in extras.TYPES:
+                extras.capture(films, json.loads(blob))
             if int(code) not in wanted:
                 continue
             for edge in (json.loads(blob).get("relations") or {}).get("edges", []):
@@ -409,7 +421,9 @@ def resolve(snapshots, owners, selected):
             route = q.get("route", "")
             if k not in selected:
                 if (
-                    not re.fullmatch(r"(?:tv|movie)/[1-9]\d*(?:/season/\d+(?:/episode/\d+)?)?", route)
+                    not re.fullmatch(
+                        r"(?:tv|movie)/[1-9]\d*(?:/season/\d+(?:/episode/\d+)?)?", route
+                    )
                     or typ == "TV"
                     and (not route.startswith("tv/") or M.short(route) != root)
                     or typ == "MOVIE"
@@ -418,12 +432,16 @@ def resolve(snapshots, owners, selected):
                     review.add((owner, sn, "平台编号待核对"))
                     continue
                 if typ == "TV" and (
-                    re.search("/season/0(?:/|$)", route) or season(q) > 1 and "/season/" not in route
+                    re.search("/season/0(?:/|$)", route)
+                    or season(q) > 1
+                    and "/season/" not in route
                 ):
                     review.add((owner, sn, "分季编号待核对"))
                     continue
                 if typ == "TV" and any(
-                    M.short(v["route"]) == root and season(v) == season(q) and v.get("route") == route
+                    M.short(v["route"]) == root
+                    and season(v) == season(q)
+                    and v.get("route") == route
                     for v in selected.values()
                 ):
                     review.add((owner, sn, "分篇待核对"))
@@ -436,6 +454,7 @@ def resolve(snapshots, owners, selected):
             for no, (name, z) in pairs:
                 rec["files"][filekey(path, name, z)] = no
             rec["eps"] = sorted(set(rec["files"].values()))
+    extras.attach(snapshots, pools, selected, bg, films, graph, found, meta, review, M, S)
     # Refuse duplicate external identities across different releases.
     duplicates = collections.Counter(v["al"] for v in meta.values())
     for k, q in list(meta.items()):
@@ -461,7 +480,9 @@ def resolve(snapshots, owners, selected):
         r
         for r in review
         if not (
-            r[2] == "季度待核对" and r[0] in selected and (M.short(selected[r[0]]["route"]), r[1]) in ok
+            r[2] == "季度待核对"
+            and r[0] in selected
+            and (M.short(selected[r[0]]["route"]), r[1]) in ok
         )
     }
     return found, meta, sorted(review)
@@ -477,7 +498,7 @@ def enrich(meta, prior):
         return dict(records={}, sem={})
     for code, days in [("bg_", 14), ("tv_", 7), ("movie_", 7)]:
         targets = (
-            {code + k for k in meta}
+            {code + k for k in meta if not meta[k].get("localOnly")}
             if code == "bg_"
             else {
                 M.short(q["route"]).replace("/", "_")
@@ -509,15 +530,19 @@ def enrich(meta, prior):
     if todo:
         V.load_model()
         anchors = np.concatenate(
-            [V.embed([r[1] for r in E.RULES[j : j + 32]]) for j in range(0, len(E.RULES), 32)], axis=0
+            [V.embed([r[1] for r in E.RULES[j : j + 32]]) for j in range(0, len(E.RULES), 32)],
+            axis=0,
         ).T.copy()
         V.prepare(todo, loaded=True)
         db = V.database()
-        cache = {k: np.frombuffer(b, dtype="<f2") for k, b in db.execute("select k,vec from vectors")}
+        cache = {
+            k: np.frombuffer(b, dtype="<f2") for k, b in db.execute("select k,vec from vectors")
+        }
         db.close()
         for k, docs in todo.items():
             sem[k] = dict(E.classify(meta[k], W[k], docs, cache, anchors), signature=sigs[k])
     records = {k: publish.compile_record(q, mal, al, sem, ver, 0.96) for k, q in meta.items()}
+    extras.local_ids(meta, records)
     return dict(sem=sem, records=records)
 
 
@@ -555,6 +580,7 @@ def run():
                 raw["created"],
                 datetime.date.today(),
                 Path(__file__).stat().st_mtime_ns,
+                Path(extras.__file__).stat().st_mtime_ns,
             )
         ).encode()
     ).hexdigest()
@@ -578,7 +604,9 @@ def run():
             review.append(("", 0, "平台资料冲突"))
     for k, r in found.items():
         r["refs"] = {u: z for u, z in r["refs"].items() if u not in inactive}
-    result = dict(signature=sig, at=int(time.time()), refs=found, selected=meta, review=review, **more)
+    result = dict(
+        signature=sig, at=int(time.time()), refs=found, selected=meta, review=review, **more
+    )
     print(
         "inventory",
         len(snapshots),

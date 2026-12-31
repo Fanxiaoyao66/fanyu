@@ -22,10 +22,7 @@ def status():
 def private(idx, sel, sources, raw):
     a = overlay()
     urls = {
-        ref(u): u
-        for e in raw
-        for u in (e["quark"], *e.get("kdocs_alternates", []))
-        if share(u)
+        ref(u): u for e in raw for u in (e["quark"], *e.get("kdocs_alternates", [])) if share(u)
     }
     state = read(PR / "personal.json")
     for links in state.get("extraSources", {}).values():
@@ -35,7 +32,11 @@ def private(idx, sel, sources, raw):
     for k, x in idx.items():
         rec = a.get("refs", {}).get(k, {})
         x["proof"] = {}
-        if x.get("discovered"):
+        if x.get("verifiedExtra"):
+            sources[k] = []
+            if not rec.get("verifiedExtra") or rec.get("route") != x["ids"][3]:
+                continue
+        elif x.get("discovered"):
             if k not in a.get("records", {}):
                 continue
             sel[k] = a["selected"][k]
@@ -76,6 +77,12 @@ def public(d, a, sel, added):
             x["discovered"] = True
             if rec.get("type") != "TV":
                 root = rec.get("root", root)
+        if rec.get("verifiedExtra") and rec.get("refs"):
+            x.update(verifiedExtra=True, ep=1, parentName=rec["parentName"], fmt=rec["type"])
+            x["ids"][3] = rec["route"]
+            root = rec["root"]
+            m = re.fullmatch(r"tv/(\d+)/season/(0)/episode/(\d+)", rec["route"])
+            x.pop("infoOnly", None)
         if rec.get("refs"):
             rows = rec["refs"]
             x["coverage"] = sorted({n for y in rows.values() for n in y["eps"]})
@@ -88,7 +95,11 @@ def public(d, a, sel, added):
             if k == "472741":
                 sn = 3
         first = int(m[3] or 1) if m else 1
-        if x.get("discovered") and (rec.get("type") in ("OVA", "SPECIAL") or rec.get("segment")):
+        if (
+            not x.get("verifiedExtra")
+            and x.get("discovered")
+            and (rec.get("type") in ("OVA", "SPECIAL") or rec.get("segment"))
+        ):
             x["infoOnly"] = True
         x["partStart"] = first
         x["seasonNo"] = sn
@@ -99,7 +110,8 @@ def public(d, a, sel, added):
         for x in rows:
             x["seriesKey"] = g
     review = [
-        dict(id=int(k) if k.isdigit() else 0, season=no, reason=r) for k, no, r in a.get("review", [])
+        dict(id=int(k) if k.isdigit() else 0, season=no, reason=r)
+        for k, no, r in a.get("review", [])
     ]
     d["discovery"] = dict(
         added=len(added),

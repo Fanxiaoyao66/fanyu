@@ -39,7 +39,7 @@ def disk(path, sn):
 
 def layout(x, l):
     link, name, sn = target(x)
-    if not sn:
+    if sn is None:
         return link, name, None, 0, None
     actual = l.get("folder", "")
     if (
@@ -53,7 +53,7 @@ def layout(x, l):
             raise ValueError("已有两个相近目录，需核对")
         name = actual
     destsn = int(l.get("season") or sn)
-    if not 1 <= destsn <= 999:
+    if sn == 0 and destsn != 0 or sn != 0 and not 1 <= destsn <= 999:
         raise ValueError("目标季度待核对")
     ensure_allowed(name, destsn, link)
     root = TV / name
@@ -61,7 +61,11 @@ def layout(x, l):
     if root.is_symlink() or p.is_symlink() or p.resolve().parent.parent != TV.resolve():
         raise ValueError("不支持该媒体目录")
     offset = int(l.get("offset", 0))
-    if not l and x["sn"] > 1 and x["first"] > 1:
+    if sn == 0:
+        offset = x["first"] - 1
+        if l.get("offset", offset) != offset:
+            raise ValueError("特别篇集号与媒体库冲突")
+    elif not l and x["sn"] > 1 and x["first"] > 1:
         offset = x["first"] - 1
     return link, name, destsn, offset, p
 
@@ -85,7 +89,9 @@ def enrich(idx, view):
             physical = {
                 n - off
                 for n in disk(p, sn)
-                if n > off and (not l.get("planned") or n - off <= l["planned"])
+                if n > off
+                and (sn != 0 or n == off + 1)
+                and (not l.get("planned") or n - off <= l["planned"])
             }
             if p.exists() and physical:
                 l["disk"] = sorted(physical)

@@ -411,6 +411,23 @@ button.markBtn:hover{border-color:var(--accent)}
  .sCard strong{font-size:12px}
 }
 
+/* Keep the work title visible when a season has films or standalone specials. */
+.sCards.sMix{
+ grid-template-columns:repeat(auto-fit,minmax(min(152px,100%),1fr));
+ max-height:270px;
+}
+.sMix .sCard{
+ display:grid;min-width:0;grid-template-columns:minmax(0,1fr);
+ grid-template-rows:auto 1fr auto;gap:5px;align-items:start;justify-items:start;
+}
+.sMix .sCard span{display:flex;justify-content:space-between;align-items:center;width:100%;gap:3px}
+.sMix .sCard strong{overflow-wrap:anywhere;line-height:1.45;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.sMix .sCard>small{text-align:left;overflow-wrap:anywhere}
+@media(max-width:530px){
+ .sCards.sMix{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:270px}
+ .sMix .sCard{padding:8px;gap:4px}
+}
+
 #browseSync{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:9px 0 0;color:var(--dim);font-size:12px}
 #browseSync span{display:inline-flex;align-items:center;gap:7px}
 #browseSync span:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent)}
