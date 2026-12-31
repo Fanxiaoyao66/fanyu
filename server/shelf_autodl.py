@@ -3,86 +3,95 @@
 import os, re, sys, json, subprocess, shutil, fcntl, time
 from pathlib import Path
 from shelf_jobs import *
+from shelf_companions import film_alias
 
 
 def result(state):
     print("SHELF_RESULT=" + state, flush=True)
 
 
-def film_choice(x, d, qscore=lambda b: 0):
+def film_choice(x, d, qscore=None, *, all_versions=False):
+    """Enumerate identifiable encodes, never every file in a mixed film directory."""
+    from shelf_quality import annotate
+
+    empty = [] if all_versions else None
     if not d.get("scan_complete") or d.get("error"):
-        return None
-    picks = []
+        return empty
     keys = {s for s in x["names"] if len(s) >= 3}
     keys |= {s[:-3] + "arc" for s in keys if s.isascii() and s.endswith("hen") and len(s) > 7}
     keys |= {s[3:] for s in keys if s.startswith(("劇場版", "剧场版")) and len(s) >= 7}
-    for group in d["folders"]:
-        loc = group.get("path", "")
-        if re.search(
-            r"花絮|特典|预告|菜单|采访|音轨|(?:^|/)(?:SP|Extra|Menu|PV|CM|NCOP|NCED|Bonus|MV|Trailer)s?(?:/|$)",
-            loc,
-            re.I,
-        ):
+    extra = re.compile(
+        r"花絮|特典|预告|菜单|采访|映像特典|S\d{1,2}E\d+|"
+        r"(?<![a-z])(?:SP|Extra|Menu|MV|PV|CM|NCOP|NCED|Bonus|Preview|Sample|Trailer)s?(?![a-z])",
+        re.I,
+    )
+    # Compare complete names before the release tags. A common title prefix is not a
+    # movie identity, and 1920x804 describes a cropped video, not the release year.
+    markers = re.compile(
+        r"(?<![a-z0-9])(?:\d{3,5}\s*[x×*]\s*\d{3,5}|(?:4320|2160|1440|1080|720|480)[pi]?|"
+        r"[48]k|u?hd|fhd|full[ ._-]*hd|bd(?:rip|mv)?|blu[ ._-]*ray|remux|web[ ._-]*(?:dl|rip)|"
+        r"dovi|dv|hdr(?:10\+?)?|x26[45]|h[ ._-]?26[45]|hevc|avc|av1|chs|cht|(?:19|20)\d{2})(?![a-z0-9])"
+        r"|简中|简体|简日|繁中|内封|内嵌|双语|双音轨|蓝光",
+        re.I,
+    )
+
+    def title(text):
+        return norm(markers.split(text, 1)[0])
+
+    def recognized(text):
+        return any(text.endswith(key) for key in keys)
+
+    found = []
+    total = 0
+    for folder in d["folders"]:
+        path = folder.get("path", "")
+        if extra.search(path) or not re.fullmatch("[a-zA-Z0-9_-]+", str(folder.get("fid", ""))):
             continue
+        leaf = title(path.rsplit("/", 1)[-1])
         valid = [
             v
-            for v in group["files"]
-            if v["kind"] == "video"
-            and not re.search(
-                r"\[(?:SP|Menu|CM|PV|NC(?:ED|OP)|Preview)|预告|花絮|特典|映像特典|S\d{1,2}E\d+",
-                v["name"],
-                re.I,
-            )
+            for v in folder["files"]
+            if v.get("kind") == "video"
+            and v.get("size", 0) >= 10_000_000
+            and re.fullmatch("[a-zA-Z0-9_-]+", str(v.get("fid", "")))
+            and re.search(r"\.(?:mkv|mp4|avi|mov|m4v|ts)\Z", v["name"], re.I)
+            and not extra.search(v["name"])
         ]
-        if len(valid) != 1:
-            continue
-        v = valid[0]
-        if not re.fullmatch("[a-zA-Z0-9_-]+", str(group.get("fid", ""))) or v.get("size", 0) < 10000000:
-            continue
-        if not re.search(r"\.(mkv|mp4|avi|mov|m4v|ts)$", v["name"], re.I):
-            continue
-        direct = norm(Path(v["name"]).stem)
-        folder = norm(loc.split("/")[-1])
-        if re.search(r"[\[\s(](?:MV|CM|PV|Trailer|SP|Menu|NCOP|NCED|Preview)[\]\s).]", v["name"], re.I):
-            continue
-        exact = any(a in direct for a in keys)
-        named = any(a in folder for a in keys)
-        picks.append((exact, named, group, v))
+        total += len(valid)
+        for v in valid:
+            stem = Path(v["name"]).stem
+            clean = title(stem)
+            years = set(
+                re.findall(r"(?<![\dx×*])((?:19|20)\d\d)(?!\d|p|[ ._-]*[x×*]\d)", stem, re.I)
+            )
+            if years and x.get("year") and str(x["year"]) not in years:
+                continue
+            # A sibling Film 2 / Film: Another Story must not qualify via its parent.
+            direct = recognized(clean) or film_alias(x, v["name"])
+            if not direct and any(key in clean for key in keys):
+                continue
+            named = recognized(leaf) and (not clean or len(valid) == 1)
+            if len(valid) > 1 and not direct and not named:
+                continue
+            found.append((direct or named, folder, v))
+    picks = [(folder, v) for ok, folder, v in found if ok]
+    if not picks and total == 1 and len(found) == 1 and len(d["folders"]) == 1:
+        _, folder, v = found[0]
+        if not re.search(r"合集|全集|Season|第.+季", folder["path"], re.I):
+            picks = [(folder, v)]
+    if all_versions:
+        return picks
     if not picks:
         return None
-    if len(picks) == 1:
-        return (
-            picks[0][2:]
-            if (
-                picks[0][0]
-                or picks[0][1]
-                or (
-                    len(d["folders"]) == 1
-                    and not re.search(r"合集|全集|Season|第.+季", picks[0][2]["path"], re.I)
-                )
-            )
-            else None
-        )
-    verified = [q for q in picks if q[0] or q[1]]
-    if len(verified) == 1:
-        return verified[0][2:]
-    if not verified:
-        return None
 
-    def rank(q):
-        blob = (q[2]["path"] + " " + q[3]["name"]).lower()
-        return (qscore(blob), bool(re.search("简|chs|scjp", blob)), q[3]["size"])
+    def rank(pair):
+        folder, v = pair
+        item = annotate(dict(v, folderPath=folder["path"]), minutes=x.get("dur"))
+        if qscore:
+            return item["rank"][:2] + (qscore(folder["path"] + " " + v["name"]),) + item["rank"][2:]
+        return item["rank"]
 
-    # Rank recognized encodes of this film only. Multiple film years or unrelated
-    # installments sharing the same prefix must be reviewed before transfer.
-    for q in verified:
-        title = q[3]["name"]
-        years = set(re.findall(r"(?<!\d)((?:19|20)\d\d)(?!\d|p|x)", title, re.I))
-        if years and x.get("year") and x["year"] not in years:
-            return None
-        if any(re.search(re.escape(a) + r"(?:part|movie|第)?[2-9](?!\d)", norm(title)) for a in keys):
-            return None
-    return max(verified, key=rank)[2:]
+    return max(picks, key=rank)
 
 
 def run(ctl, a):

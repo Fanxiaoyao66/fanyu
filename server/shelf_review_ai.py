@@ -329,7 +329,7 @@ def features(rows):
                 marked.add(n)
             years.update(int(y) for y in tags._YEAR.findall(name))
             labels = list(tags._file_words(name))
-            word = VERSION.sub(" ", labels[0])
+            word = VERSION.sub(" ", extras._ENCODE.sub(" ", labels[0]))
             word = re.sub(
                 r"(?i)(?:\b(?:dvd(?:rip)?|mp4|mkv|dts[ .-]?hd|aacx\d|ass|srt|pgs|hd|flacx\d|opusx\d|chap|sd[r]?|sub)\b|[中日]文字幕|日本語字幕|字幕)",
                 " ",
@@ -427,7 +427,10 @@ def rank(job, emb, norm):
                 if not b:
                     continue
                 cos = float(emb[text] @ emb[title]) if emb else 0.0
-                literal = a == b
+                # Fold macron spellings in advisory comparisons only. Duplicate
+                # suppression below still requires its independent exact checks.
+                alias = extras.season_alias(text) if len(a) >= 8 else ""
+                literal = a == b or bool(alias and alias == extras.season_alias(title))
                 ratio = 1.0 if literal else _similar(a, b) if 0.54 <= len(a) / len(b) <= 1.84 else 0
                 value = 0.58 * cos + 0.42 * ratio if emb else ratio
                 item = (value, literal, cos, ratio, text, title)

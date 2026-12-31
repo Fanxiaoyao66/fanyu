@@ -13,7 +13,8 @@ import unicodedata
 LOCAL_BASE = 800_000_000  # Only used for an AniList release with no separate Bangumi subject.
 TYPES = {"MOVIE", "OVA", "SPECIAL"}
 MOVIE = re.compile(
-    r"剧场版|劇場版|电影|電影|映画|(?<![a-z])(?:movies?|gekijou?ban|eiga)(?![a-z])", re.I
+    r"剧场版|劇場版|电影|電影|映画|(?<![a-z])(?:movies?|gekij(?:ou?|oo|ō|ô)[ ._-]*ban|eiga)(?![a-z])",
+    re.I,
 )
 SIDE = re.compile(r"外[传傳伝]|(?<![a-z])(?:gaiden|side[ _.-]*story)(?![a-z])", re.I)
 OVA = re.compile(
@@ -40,6 +41,232 @@ VIDEO = re.compile(r"\.(?:mp4|mkv|avi|mov|m4v|ts)$", re.I)
 
 def fp(path, name, size):
     return hashlib.sha256((path + "\0" + name + "\0" + str(size)).encode()).hexdigest()[:16]
+
+
+# Match only whole Latin titles. Do not reorder subtitle words or discard part numbers.
+_MACRONS = str.maketrans(
+    {"ō": "ou", "ô": "ou", "ū": "uu", "û": "uu", "ā": "aa", "ī": "ii", "ē": "ee"}
+)
+_LONG = re.compile(r"(?<=[bcdfghjklmnpqrstvwxyz])(?:ou|oo|uu)(?![aeiou])")
+_ROMAN_MARK = {
+    "MOVIE": re.compile(r"\b(?:(?:the\s+)?movie|gekijo\s*ban|eiga)\b"),
+    "OVA": re.compile(r"\b(?:ova|oad|oav)\b"),
+    "SPECIAL": re.compile(r"\b(?:special|sp)\b"),
+}
+_ENCODE = re.compile(
+    r"(?i)(?<![a-z0-9])(?:ma10p?|hi10p?|(?:480|576|720|1080|2160)[pi]|[xh]\.?26[45]|"
+    r"(?:bd|web)(?:rip|dl)?|blu[ ._-]?ray|aac|flac(?:x\d)?|hevc|avc|10bit|"
+    r"hdr10\+?|hdr|sdr|dovi(?:[ _-]*p[578](?:\.[016])?)?|uhd|4k|chs|cht|jpn|[0-9a-f]{8})(?![a-z0-9])"
+)
+_TEAM = re.compile(
+    r"(?i)^\s*\[(?:[a-z0-9.&+ _-]{0,55}(?:studio|subs?|fansub|raws)|reinforce|moozzi2|lolihouse)\]\s*"
+)
+_PARTICLES = {"の": "no", "を": "wo", "と": "to", "は": "wa"}
+_SEASONS = (
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
+)
+_SEASON = re.compile(
+    r"\b(?:s(?:eason)?\s*(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)\s*season|dai\s*(\d{1,2})\s*ki|("
+    + "|".join(_SEASONS)
+    + r")\s+season)\b"
+)
+_END_EP = re.compile(r"(?:^|[ ._\[\(-])(?:[Ee][Pp]?[ _.-]*)?(\d{1,3})(?:v[1-9])?[\] _.)-]*$")
+
+
+@lru_cache(32768)
+def roman_text(s):
+    s = unicodedata.normalize("NFKC", s).casefold().translate(_MACRONS)
+    s = re.sub(r"(?<=[a-z])\s*([のをとは])\s*(?=[a-z])", lambda m: " " + _PARTICLES[m[1]] + " ", s)
+    return _LONG.sub(lambda m: m[0][0], s)
+
+
+@lru_cache(32768)
+def roman_title(s, typ):
+    if not s or not isinstance(s, str) or len(s) > 400 or typ not in _ROMAN_MARK:
+        return ""
+    label = roman_text(s)
+    if any(ch.isalnum() and not ch.isascii() for ch in label):
+        return ""
+    label = re.sub("[^a-z0-9]+", " ", label).strip()
+    marker = _ROMAN_MARK[typ]
+    matches = list(marker.finditer(label))
+    if len(matches) != 1:
+        return ""
+    body = marker.sub("", label).strip()
+    if any(p.search(body) for p in _ROMAN_MARK.values()):
+        return ""
+    return body.replace(" ", "") if len(re.findall("[a-z]", body)) >= 8 else ""
+
+
+@lru_cache(32768)
+def season_alias(text, expected=0):
+    """Keep Japanese particles, sequel and cour numbers. Only translate explicit seasons."""
+    text = roman_text(text)
+    if not text.isascii():
+        return ""
+    text = re.sub("[^a-z0-9]+", " ", text).strip()
+
+    def replace(m):
+        n = _SEASONS.index(m[4]) + 1 if m[4] else int(m[1] or m[2] or m[3])
+        return f"s{n}" if not expected or expected == n else "!"
+
+    return _SEASON.sub(replace, text).replace(" ", "")
+
+
+def roman_season(qs, direct, root, files, sn, year, infos, epnum):
+    """Accept only a complete, numbered season, with a matching official title on every file."""
+    if not 1 <= sn <= 99 or len(files) < 2 or not re.fullmatch(r"tv/[1-9]\d*", root):
+        return None
+    route = root + "/season/" + str(sn)
+    subjects = [
+        (k, q)
+        for k, q in qs.items()
+        if q.get("route") == route
+        or sn == 1
+        and q.get("route") == root
+        and q.get("sn") in (None, 0, 1)
+    ]
+    if len(subjects) != 1 or any(
+        (q.get("route") or "").startswith(route + "/episode/") for q in qs.values()
+    ):
+        return None
+    key, q = subjects[0]
+    info = infos.get(q.get("al"), {})
+    if key not in direct or not q.get("mal") or info.get("format") not in ("TV", "TV_SHORT", "ONA"):
+        return None
+    if year and str(year) != (q.get("date") or "")[:4]:
+        return None
+    if len(files) != info.get("episodes"):
+        return None
+    labels = {season_alias(t, sn) for t in (info.get("title") or {}).values() if t}
+    labels = {t for t in labels if "!" not in t and len(re.findall("[a-z]", t)) >= 8}
+    if not labels:
+        return None
+    pairs = []
+    for name, size in files:
+        if not VIDEO.search(name) or size < 20_000_000 or classify(name) or SKIP.search(name):
+            return None
+        n = epnum(name)
+        if not n:
+            return None
+        stem = _ENCODE.sub(" ", _TEAM.sub("", name.rsplit(".", 1)[0]))
+        stem = re.sub(r"\[[\s_+.-]*\]", " ", stem)
+        stem = re.sub(r"(?i)\bs(\d{1,2})e(?=\d)", r"s\1 E", stem)
+        m = _END_EP.search(stem)
+        if not m or n != int(m[1]) or re.search(r"\d+\.\d+", stem):
+            return None
+        word = season_alias(stem[: m.start()], sn)
+        if word not in labels:
+            return None
+        pairs.append((n, (name, size)))
+    return (key, pairs) if {n for n, _ in pairs} == set(range(1, len(files) + 1)) else None
+
+
+def roman_file(name, typ):
+    if not VIDEO.search(name) or S00.search(name) or SKIP.search(name):
+        return ""
+    if typ == "MOVIE" and (SPECIAL.search(name) or OVA.search(name)):
+        return ""
+    stem = unicodedata.normalize("NFKC", name.rsplit(".", 1)[0])
+    stem = _TEAM.sub("", stem)
+    return roman_title(_ENCODE.sub(" ", stem), typ)
+
+
+def film_alias(x, name):
+    """Use the same complete-title check in the live picker and in background discovery."""
+    label = roman_file(name, "MOVIE")
+    return bool(
+        label
+        and any(
+            roman_title(title, "MOVIE") == label
+            for title in (x.get("n"), x.get("j"), *x.get("alt", []))
+        )
+    )
+
+
+def roman_release(name, size, typ, choices, parents, norm, path):
+    key = roman_file(name, typ)
+    if not key or size < (180_000_000 if typ == "MOVIE" else 20_000_000):
+        return None
+    if not any(p in norm(path) or p in norm(name) or roman_text(p) in key for p in parents):
+        return None
+    # Never infer an OVA or SP from a generic parent title.
+    if typ != "MOVIE" and (typ != "OVA" or any(roman_text(p) == key for p in parents)):
+        return None
+    matches = []
+    for aid, c in choices.items():
+        if c["fmt"] != typ or not c["minutes"] or size < min(c["minutes"], 120) * 1_000_000:
+            continue
+        if not any(roman_title(t, typ) == key for t in c["titles"] if t):
+            continue
+        if typ != "MOVIE" and not any(
+            roman_text(p) in key and len(key) - len(roman_text(p)) >= 5 for p in parents
+        ):
+            continue
+        matches.append(aid)
+    return matches[0] if len(matches) == 1 else None
+
+
+def reserve_manual(found, meta, claims):
+    """The private ledger owns its exact files, irrespective of later discovery results."""
+    if not claims:
+        return
+    for k, record in list(found.items()):
+        refs = record["refs"]
+        for code, item in list(refs.items()):
+            files = item["files"]
+            for fingerprint in list(files):
+                if (code, fingerprint) in claims:
+                    del files[fingerprint]
+            if not files:
+                del refs[code]
+            else:
+                item["eps"] = sorted(set(files.values()))
+        if not refs:
+            del found[k]
+            meta.pop(k, None)
+
+
+def keep_manual_evidence(result, prior, claims, snapshots):
+    """Keep undo possible while a claimed file still exists in the same private snapshot."""
+    if not claims:
+        return
+    current = result["reviewEvidence"]
+    for key, old in prior.get("reviewEvidence", {}).items():
+        case = current.get(key, {})
+        seen = {(f["code"], f["fp"]) for f in case.get("files", [])}
+        keep = []
+        for f in old["files"]:
+            pair = (f["code"], f["fp"])
+            if pair not in claims or pair in seen:
+                continue
+            snap = snapshots.get(pair[0], {})
+            rows = snap.get("folders", {}).get(f["path"], [])
+            if any(n == f["name"] and z == f["size"] for n, z in rows):
+                keep.append(f)
+        if not keep:
+            continue
+        partial = any(snapshots[f["code"]].get("partial") for f in keep)
+        if case:
+            case["files"].extend(keep)
+            case["partial"] = bool(case.get("partial") or partial)
+        else:
+            current[key] = dict(old, files=keep, partial=partial)
+            result["review"].append((old["owner"], old["season"], old["reason"]))
+            result["reviewDetails"].append(
+                dict(category="", detail="保留手动核对记录，撤销后可重新核对")
+            )
+            stats = result["reviewStats"]
+            stats["raw"] += 1
 
 
 def capture(out, j):
@@ -403,6 +630,8 @@ def attach(snapshots, pools, selected, bg, films, graph, found, meta, review, M,
             continue
         for path, name, size, typ, folder in hits:
             aid = select_file(path, name, size, typ, folder, choices, parents, norm)
+            if not aid and not (SIDE.search(folder) and not SIDE.search(name)):
+                aid = roman_release(name, size, typ, choices, parents, norm, path)
             if not aid:
                 continue
             c = choices[aid]

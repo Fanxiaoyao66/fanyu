@@ -30,6 +30,10 @@ Keep `/data` private. Integration credentials are stored locally in plaintext. U
 
 ### OVAs, specials and films
 
+Use **查看版本** to compare individual files for an episode or film. Automatic selection favors resolution first, including cropped 4K. Fanyu recognizes romanized release titles, HDR and Dolby Vision tags, and can match external subtitles within a release. Choosing a specific file disables fallback to a different encode.
+
+Administrators can opt into the [media recycle bin](SETUP.md#媒体回收站) under **下载与存储**. Review a single episode or movie and its sidecars before moving them to the bin. Restoring and permanently deleting a recycled item are separate actions.
+
 After a full metadata refresh and a read-only share scan, run **识别系列** to find related releases. Open **系列作品** on a show's detail page to preview and download each verified title separately. A season batch skips these extras. Fanyu checks the individual file inside a shared folder and keeps verified TV specials in Jellyfin's `Season 00`. See the [matching rules](SETUP.md#ova特别篇与剧场版).
 
 **系列发现** shows partial scans and retry times. The scanner moves past a failed share and retries it separately. It checks for ordinary episodes in mixed folders, credit sequences and titles already in the catalog. Search unresolved entries by title and filter by category or reason.

@@ -199,19 +199,16 @@ def addsub(sub, path):
     req = urllib.request.Request(
         sub["url"],
         headers={
-            "Cookie": sub.get("cookie", ""),
             "User-Agent": "Mozilla/5.0",
             "Referer": "https://pan.quark.cn/",
         },
     )
+    req.add_unredirected_header("Cookie", sub.get("cookie", ""))
+    from shelf_subtitles import valid_text
+
     with urllib.request.urlopen(req, timeout=35) as r:
         data = r.read(16 * 1024**2)
-        if (
-            r.status != 200
-            or not data
-            or len(data) >= 16 * 1024**2
-            or b"<html" in data[:1000].lower()
-        ):
+        if r.status != 200 or len(data) != sub.get("size") or not valid_text(data, ext):
             return False
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, suffix=".part") as f:
         f.write(data)
@@ -285,19 +282,30 @@ def movie_conflict(folder):
     )
 
 
-def transfer(ctl, x, l, mode, specific, pref, m):
+def transfer(ctl, x, l, mode, specific, pref, m, film_choice=None, version=""):
     _, name, sn, off, path = layout(x, l)
     movie = sn is None
     if movie:
-        # Explicit film picks use the same private staging, validation and extraction as episodes.
-        if not x.get("manualConfirmed") or mode != "download":
+        # Movies also use exact file picks. A folder may hold multiple encodes or other films.
+        if not film_choice or mode != "download":
             return "denied"
         if l or on_disk(name, None):
             return "owned"
         path = MOV / name
         if movie_conflict(path):
             return "conflict"
-    pool, report = pool_for(x, **pref)
+    pool, report = pool_for(x, **pref, film_choice=film_choice if movie else None)
+    if version:
+        if (movie and mode != "download") or (
+            not movie and (mode != "episode" or len(specific) != 1)
+        ):
+            return "denied"
+        number = 1 if movie else specific[0]
+        exact = [v for v in pool.get(number, ()) if v["versionId"] == version]
+        if len(exact) != 1:
+            return "version_missing"
+        # Keep the retry loop limited to this file; never fall through to another encode.
+        pool = {number: exact}
     goal = [1] if movie else wanted(x, l, pool, mode, specific)
     state, absent, total = mark_candidates(m, pool, report, goal)
     todo = [n for n in goal if n in pool]
@@ -384,7 +392,7 @@ def transfer(ctl, x, l, mode, specific, pref, m):
                 raise ValueError("archive") from exc
         try:
             try:
-                title = title_task.result(timeout=6).get(n, "")
+                title = title_task.result(timeout=6).get(n, "") if title_task else ""
             except Exception:
                 title = ""
             dest = path / titles.filename(stem, title, ext)
@@ -472,7 +480,7 @@ def transfer(ctl, x, l, mode, specific, pref, m):
         v = pool[n][0]
         batches[v["link"], v["folder"]].append(n)
     with cf.ThreadPoolExecutor(max_workers=2) as ex:
-        title_task = ex.submit(titles.names, x, tuple(todo))
+        title_task = None if movie else ex.submit(titles.names, x, tuple(todo))
         tasks = []
         for nums in batches.values():
             for i in range(0, len(nums), 10):
@@ -489,90 +497,17 @@ def transfer(ctl, x, l, mode, specific, pref, m):
                     )
         for task in tasks:
             task.result()
-    # Episode numbers in mixed folders can belong to the TV run instead.
-    if published and not x.get("verifiedExtra") and not x.get("manualConfirmed"):
+    if published:
         m.out("subtitles")
-        used = collections.defaultdict(list)
-        for dst, v in published.values():
-            used[v["link"], v["folder"]].append((v["number"], dst))
-        for (link, folder), rows in used.items():
-            for i in range(0, len(rows), 10):
-                byno = dict(rows[i : i + 10])
-                try:
-                    for sub in qapi("subsfor", link, folder, json.dumps(list(byno)), timeout=90)[
-                        "subs"
-                    ]:
-                        if sub["ep"] in byno:
-                            addsub(sub, byno[sub["ep"]])
-                except Exception:
-                    tr.metric(dict(kind="subtitles", ok=False))
+        try:
+            from shelf_subtitles import attach
+
+            attach(x, published, qapi, addsub)
+        except Exception:
+            tr.metric(dict(kind="subtitles", ok=False))
     if m.v["failed"] or absent:
         return "partial" if m.v["done"] else "failed"
     return "stored"
-
-
-def film_transfer(ctl, x, l, pref, m, film_choice, name):
-    if x.get("manualConfirmed"):
-        return transfer(ctl, x, l, "download", [], pref, m)
-    pool, report = pool_for(x, **pref, film_choice=film_choice)
-    state, _, _ = mark_candidates(m, pool, report, [1])
-    if 1 not in pool:
-        return state
-    folder = MOV / name
-    if movie_conflict(folder):
-        return "conflict"
-    last = None
-    for i, v in enumerate(pool[1]):
-        link = v["link"]
-        ensure_allowed(name, None, public_part(link))
-        if shutil.disk_usage(MOV).free < v["size"] + 2 * 1024**3:
-            return "space"
-        if on_disk(name, None):
-            return "owned"
-        adjust(m, 1, v, last, i)
-        last = v
-        details = {}
-        saved = None
-        if x.get("verifiedExtra"):
-            # movieget chooses the largest video in a folder, which may be another film.
-            try:
-                saved = pick_files([v])[str(v["fid"])]
-                if not saved.get("fid") or saved["size"] != v["size"]:
-                    continue
-            except Exception:
-                continue
-
-        def resolve():
-            if saved:
-                return account_url(str(saved["fid"]))
-            details.update(qapi("movieget", link, v["folder"]))
-            video = details["video"]
-            if video["name"] != v["name"]:
-                raise ValueError("movie mismatch")
-            return video["url"], video.get("cookie", "")
-
-        make(folder)
-        final = folder / (name + Path(v["name"]).suffix.lower())
-        try:
-            tr.fetch(
-                resolve,
-                final,
-                v["size"],
-                str(saved["fid"]) if saved else v["fid"],
-                ctl.UA_DL,
-                kind="movie",
-                md5=saved.get("md5") if saved else "",
-                cb=m.tick(1),
-                check=lambda: not on_disk(name, None),
-            )
-        except Exception:
-            continue
-        m.finish(1, True)
-        with contextlib.suppress(Exception):
-            addsub(details.get("sub", {}), final)
-        return "stored"
-    m.finish(1, False)
-    return "failed"
 
 
 def execute(ctl, a, film_choice):
@@ -605,6 +540,13 @@ def execute(ctl, a, film_choice):
         or not re.fullmatch(r"[\w \u4e00-\u9fff.+&-]{0,32}", group)
     ):
         return "denied"
+    version = flags.get("shelf-version", "")
+    if "shelf-version" in flags and (
+        not isinstance(version, str)
+        or not re.fullmatch("[0-9a-f]{32}", version)
+        or mode != ("download" if season is None else "episode")
+    ):
+        return "denied"
     if mode == "episode" and x.get("manualConfirmed") and ep not in x["manualEpisodes"]:
         return "denied"
     if season is None and mode not in ("preview", "download"):
@@ -623,12 +565,7 @@ def execute(ctl, a, film_choice):
     m = Meter(k + (".e%d" % ep if mode == "episode" else ""), run)
     code = "failed"
     try:
-        if season is not None:
-            code = transfer(ctl, x, l, mode, [ep], pref, m)
-        elif l or on_disk(name, None):
-            code = "owned"
-        else:
-            code = film_transfer(ctl, x, l, pref, m, film_choice, name)
+        code = transfer(ctl, x, l, mode, [ep], pref, m, film_choice, version)
         return code
     finally:
         m.out(code)

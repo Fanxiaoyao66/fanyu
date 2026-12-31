@@ -23,6 +23,7 @@ if MANAGED:
         ("JELLYFIN_TV", "tv"),
         ("JELLYFIN_MOVIES", "movies"),
         ("JELLYFIN_TV_PATH", "jfPath"),
+        ("JELLYFIN_MOVIE_PATH", "jfMoviePath"),
         ("TMDB_API_KEY", "tmdb"),
     ):
         if field in prefs:
@@ -33,6 +34,7 @@ if MANAGED:
             raise ValueError("Invalid media folder")
         os.environ[var] = str(path)
     os.environ["FANYU_SCAN"] = "1" if prefs.get("scan") else "0"
+    os.environ["FANYU_MEDIA_MANAGE"] = "1" if prefs.get("mediaManage") is True else "0"
     os.environ["FANYU_DOWNLOADS"] = "1" if prefs.get("download") and QUARK_FILE.exists() else "0"
 ADDR = os.getenv("FANYU_BIND", "127.0.0.1")
 PORT = int(os.getenv("FANYU_PORT", "8789"))
@@ -52,6 +54,8 @@ JF_MOVIES = values("JELLYFIN_MOVIES", "动漫电影,电影")
 JF_ROOT = Path(os.getenv("JELLYFIN_TV_PATH", "/media/动漫"))
 TV = Path(os.getenv("FANYU_TV_DIR", STORE / "media" / "tv")).resolve()
 MOV = Path(os.getenv("FANYU_MOVIE_DIR", STORE / "media" / "movies")).resolve()
+JF_MOV_ROOT = Path(os.getenv("JELLYFIN_MOVIE_PATH") or JF_ROOT.parent / MOV.name)
+MEDIA_MANAGE = os.getenv("FANYU_MEDIA_MANAGE") == "1" and bool(JELLYFIN)
 CONTAINER = os.getenv("FANYU_QUARK_CONTAINER", "quark-auto-save")
 DOWNLOADS = os.getenv("FANYU_DOWNLOADS") == "1"
 if DOWNLOADS and not (

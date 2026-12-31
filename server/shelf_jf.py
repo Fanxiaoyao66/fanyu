@@ -1,6 +1,6 @@
 from shelf_match import *
 import urllib.parse, urllib.request, urllib.error
-from settings import JF_TV, JF_MOVIES, JF_ROOT
+from settings import JF_TV, JF_MOVIES, JF_ROOT, JF_MOV_ROOT
 import anime_reco as jf
 
 jf._DEVMODE = "shelf-sync"
@@ -25,10 +25,7 @@ class Client:
         if folder in ("", "..", ".") or Path(folder).name != folder:
             return False
         if season is None:
-            # Only infer movie mappings for the shared parent used by Compose.
-            if TV.parent != MOV.parent or TV.name != JF_ROOT.name:
-                return False
-            root = JF_ROOT.parent / MOV.name / folder
+            root = JF_MOV_ROOT / folder
             sid = None
         else:
             root = JF_ROOT / folder / ("Season %02d" % season)
@@ -112,8 +109,14 @@ class Client:
             ]
             shows = fetch(views[JF_TV], "Series")
             episodes = fetch(views[JF_TV], "Episode")
+            from shelf_media import visible
+
+            movies, episodes = visible(movies), visible(episodes)
             play = {}
             data, extra, n = mapped(idx, movies, shows, episodes, play)
+            self.spanning_items = {str(r["Id"]) for r in episodes if
+                  (r.get("IndexNumberEnd") or 0) > (r.get("IndexNumber") or 0)}
+            self.media_paths = {str(v["Id"]): v.get("Path", "") for v in movies + episodes}
             self.play_index = {"uid": self.uid, "items": play}
             self.show_paths = {
                 ((r.get("Path") or "").rstrip("/"), provider(r)): r["Id"]

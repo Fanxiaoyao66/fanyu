@@ -19,6 +19,8 @@ DEFAULTS = dict(
     tv="动漫",
     movies="动漫电影,电影",
     jfPath="/media/tv",
+    jfMoviePath="",
+    mediaManage=False,
     tvDir="tv",
     movieDir="movies",
     tmdb="",
@@ -78,7 +80,13 @@ def check_host(url):
     for row in addresses:
         ip = ipaddress.ip_address(row[4][0])
         ip = getattr(ip, "ipv4_mapped", None) or ip
-        if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+        if (
+            ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_unspecified
+            or ip.is_reserved
+        ):
             raise Reject("请填写 NAS 局域网 IP 或 Jellyfin 服务名，不能使用容器回环或链路本地地址")
 
 
@@ -102,7 +110,7 @@ def fields(old, values):
         out[name] = v
     out["url"] = clean_url(out["url"])
     if values.get("clearJellyfin") is True:
-        out.update(url="", user="", password="", download=False, recommend=False)
+        out.update(url="", user="", password="", download=False, recommend=False, mediaManage=False)
     if values.get("clearTmdb") is True:
         out["tmdb"] = ""
     if (
@@ -118,6 +126,15 @@ def fields(old, values):
         raise Reject("请填写 TMDB API Key（v3）")
     if not out["jfPath"].startswith("/") or ".." in Path(out["jfPath"]).parts:
         raise Reject("请填写 Jellyfin 内的绝对路径")
+    if out.get("jfMoviePath") and (
+        not out["jfMoviePath"].startswith("/")
+        or ".." in Path(out["jfMoviePath"]).parts
+        or Path(out["jfMoviePath"]) == Path("/")
+        or Path(out["jfMoviePath"]) == Path(out["jfPath"])
+    ):
+        raise Reject("请检查 Jellyfin 电影目录映射，不能与剧集相同")
+    if out.get("mediaManage") and (not out["url"] or Path(out["jfPath"]) == Path("/")):
+        raise Reject("启用媒体回收站前请先配置 Jellyfin 及媒体目录")
     for key in ("tvDir", "movieDir"):
         value = out[key]
         if not value or value.startswith((".", "-")) or re.search(r"[/\\:]", value):
@@ -455,7 +472,9 @@ class ManagedShelf(Shelf):
             mime = {"html": "text/html", "js": "text/javascript", "css": "text/css"}[
                 name.split(".")[-1]
             ]
-            return self.reply(200, (APP / name).read_bytes(), mime=mime + "; charset=utf-8", head=head)
+            return self.reply(
+                200, (APP / name).read_bytes(), mime=mime + "; charset=utf-8", head=head
+            )
         if not logged:
             if path in ("/", "/index.html"):
                 return self.reply(303, location="/login", head=head)

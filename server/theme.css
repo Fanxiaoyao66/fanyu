@@ -415,6 +415,103 @@ button.markBtn:hover{border-color:var(--accent)}
 #discPages button{border:1px solid var(--line);color:var(--fg);padding:8px 14px}
 #discPages button:disabled{opacity:.45;cursor:default}
 /* Unconfirmed associations have separate, read-only controls. */
+/* Private media management and per-episode choices */
+#personal .mdEntry,#personal .mdVersionLink{display:inline-flex;align-items:center;gap:4px;font-size:13px;color:var(--dim);padding:6px}
+#personal .mdEntry:hover{color:var(--warn)}
+#personal .mdVersionLink{background:var(--paper);border:1px solid var(--line);border-radius:9px;color:var(--main);padding:7px 10px}
+#personal .mdEntry svg.icon,#personal .mdVersionLink svg.icon{width:15px;height:15px}
+#personal .mdSidecar{color:var(--main);font-weight:600}
+#mineList[data-layout=grid] .myItemActions{right:0}
+#mineList .mdManage{width:30px;height:30px;border-radius:50%;flex:none;color:var(--dim);display:grid;place-items:center}
+#mineList .mdManage svg.icon{width:16px;height:16px}
+#mineList[data-layout=grid] .mdManage{position:absolute;top:9px;right:9px;background:#101b30a6;color:white;backdrop-filter:blur(7px)}
+#mineList .mdManage:is(:hover,:focus-visible){background:var(--paper);color:light-dark(#ba374b,#ffa4ae)}
+#mediaDesk{width:min(640px,94vw);border-radius:18px}
+#mediaDesk::backdrop{background:#0916297d;backdrop-filter:blur(5px)}
+.mdWrap{display:flex;flex-direction:column;max-height:min(90dvh,930px);overflow-wrap:anywhere;line-height:1.55;font-size:14px}
+#mediaDesk header,#mediaDesk footer,.mdRow,.mdPick,.mdTags,.mdTop,.mdCheck{display:flex;align-items:center;gap:10px}
+#mediaDesk header,#mediaDesk footer{margin:0;padding:14px 22px;flex:none}
+#mediaDesk header{justify-content:space-between;border-bottom:1px solid var(--line)}
+#mediaDesk h2{font-weight:720;font-size:19px;line-height:1.35;margin:0}
+#mediaDesk button{padding:8px 12px;font-size:13px;font-weight:600;background:var(--subtle);border-radius:9px;flex:none;white-space:nowrap}
+#mediaDesk button:not(:disabled):hover{color:var(--main);background:var(--tint)}
+#mediaDesk button:disabled{cursor:not-allowed;opacity:.48}
+#mediaDesk header button{padding:8px}
+#mediaDesk footer{justify-content:flex-end;border-top:1px solid var(--line)}
+#mediaDesk footer button{padding:10px 16px}
+#mediaDesk footer .mdPrimary{background:var(--main);color:var(--paper)}
+#mediaDesk footer .mdDanger{background:#c4374e;color:white}
+#mediaDesk footer small{margin:0 auto 0 0}
+#mdBody{min-height:0;padding:20px 22px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#mediaDesk p,#mediaDesk small{display:block;font-size:13px;color:var(--dim);margin:5px 0 0}
+#mediaDesk small{font-size:12px}
+#mediaDesk .mdIntro strong{font-size:16px;font-weight:680}
+#mediaDesk .mdEmpty{text-align:center;padding:38px 0}
+#mediaDesk .mdCaution,#mediaDesk #mdError{color:var(--warn);background:var(--wash)}
+#mediaDesk #mdError{padding:12px 22px;max-height:20dvh;overflow:auto}
+#mediaDesk #mdError button{margin-left:8px}
+#mediaDesk .mdCaution{border-radius:10px;padding:10px 12px;margin-top:12px}
+.mdRow{justify-content:space-between;padding:13px 0}
+.mdRow+.mdRow,.mdTrash,.mdRows{border-top:1px solid var(--line)}
+.mdRows,.mdPick,.mdChoices,.mdTrash,.mdFile,.mdCheck,.mdSubs{margin-top:15px}
+.mdRow>div{min-width:0}
+#mediaDesk .mdRow small{margin-top:2px}
+#mediaDesk [data-md=episode]:hover{color:light-dark(#aa243a,#ffa4ae)}
+.mdTrash summary{cursor:pointer;font-size:13px;color:var(--main)}
+.mdRecordButtons{display:flex;flex-wrap:wrap;gap:8px;flex:none}
+#mediaDesk [data-md=purge]{color:light-dark(#ac253d,#ff9dad);background:none}
+#mediaDesk [data-md=purge]:hover{background:color-mix(in srgb,#d04054 12%,transparent)}
+#mediaDesk .mdIrreversible{margin-top:10px;color:light-dark(#ac253d,#ff9dad);font-weight:580}
+.mdVerify{display:block;font-size:13px;border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+#mediaDesk #mdPurgeText{display:block;margin-top:10px;border:1px solid var(--line);border-radius:9px;width:100%;height:44px;background:var(--subtle);color:var(--fg);font-size:16px;padding:8px 12px}
+.mdFile{background:var(--subtle);padding:14px;border-radius:10px;font-size:13px}
+.mdSubs{font-size:13px}
+.mdCheck{cursor:pointer;align-items:flex-start}
+#mediaDesk input{flex:none;accent-color:var(--main);width:17px;height:17px;margin:2px 0}
+#mediaDesk select{font:inherit;width:auto;min-width:0;flex:1;padding:8px 12px;border:1px solid var(--line);border-radius:9px;color:var(--fg);background-color:var(--paper)}
+.mdChoice{display:flex;align-items:flex-start;gap:12px;padding:15px;border-radius:13px;border:1px solid var(--line);cursor:pointer}
+.mdChoice+.mdChoice{margin-top:10px}
+.mdChoice:hover{border-color:var(--main)}
+.mdChoice:has(input:checked){border-color:var(--main);background:color-mix(in srgb,var(--tint) 48%,transparent)}
+.mdChoice>span{flex:1;min-width:0}
+.mdTop,.mdTags{flex-wrap:wrap;gap:6px}
+.mdTop strong{font-size:14px;font-weight:630}
+.mdTop em{margin-left:auto;font-weight:670;font-style:normal;font-size:13px}
+.mdTags{margin-top:8px}
+.mdTags span,.mdTop b{display:inline-block;padding:3px 7px;border-radius:6px;font-size:12px;background:var(--subtle);color:var(--dim)}
+.mdTags .mdExternal,.mdTop b{background:var(--tint);color:var(--main)}
+.mdTags .mdPacked{background:var(--wash);color:var(--warn)}
+#mediaDesk .mdFilename{margin-top:8px}
+@media(max-width:700px){
+ #minePage .myTools{gap:6px;flex-wrap:wrap}
+ #minePage .myTools button{padding:0 8px}
+ #mineList[data-layout=grid] .mdManage{top:7px;right:7px;width:28px;height:28px}
+ #mineList[data-layout=list] .myItem:has(.mdManage){gap:6px}
+ #mineList[data-layout=list] .myItem:has(.mdManage) .myText{min-width:0}
+}
+@media(max-width:600px){
+ #mediaDesk{width:100%;margin:auto 0 0;border-radius:18px 18px 0 0;max-height:95dvh}
+ .mdWrap{max-height:95dvh}
+ #mediaDesk header,#mediaDesk footer,#mediaDesk #mdError{padding:12px 16px}
+ #mediaDesk footer{padding-bottom:max(12px,env(safe-area-inset-bottom));flex-wrap:wrap}
+ #mediaDesk footer small{max-width:40%}
+ #mediaDesk footer button{padding:10px 12px}
+ #mdBody{padding:16px}
+ .mdTrash .mdRow{display:grid;gap:7px;padding:12px 0 6px}
+ .mdTrash .mdRecordButtons{justify-content:space-between}
+ .mdChoice{gap:9px;padding:12px}
+ #personal .dlOpts input[type=text]{min-width:110px;flex:1}
+ #personal .mdEntry,#personal .mdVersionLink{font-size:12px}
+}
+@media(max-width:520px){
+ #minePage .myHead:has(#mdRecycle:not([hidden])){grid-template-columns:minmax(0,1fr)}
+ #minePage .myHead:has(#mdRecycle:not([hidden])) .myTools{grid-row:3;margin-top:8px}
+ #minePage .myHead:has(#mdRecycle:not([hidden])) .myTools button{flex:auto}
+}
+@media(max-width:380px){
+ #minePage .myTools:has(#mdRecycle:not([hidden])) button svg.icon{display:none}
+ #mediaDesk footer #mdChoiceNote{max-width:none;width:100%}
+}
 /* Keep private, per-file decisions inside the authenticated review dialog. */
 .reviewCheck,.reviewLine .reviewCheck{font-size:13px;font-weight:600;background:var(--tint);color:var(--main);border-radius:9px;padding:9px 14px;line-height:1.45}
 .reviewGroup .reviewCheck{margin:10px 0 2px}

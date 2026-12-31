@@ -65,7 +65,7 @@ def exercise():
     pipeline.titles.request = Mock(return_value={"1": "正片", "3": "特别篇标题"})
     source.configured = Mock(side_effect=AssertionError("Unverified sources are not eligible"))
     link = "https://pan.quark.cn/s/" + "TEST00000001"
-    names = ["TV S01E01.mkv", "OVA 2160p.mkv", "OVA 简日双语 1080p.mkv", "Film A.mkv", "Film B.mkv"]
+    names = ["TV S01E01.mkv", "OVA 1080p.mkv", "OVA 简日双语 1080p.mkv", "Film A.mkv", "Film B.mkv"]
     files = [
         dict(fid=str(i), name=name, kind="video", size=(i + 1) * 100_000_000)
         for i, name in enumerate(names)

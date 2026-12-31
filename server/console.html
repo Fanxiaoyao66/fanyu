@@ -65,9 +65,11 @@
   <div class="formgrid">
    <label>剧集子目录<input id="tvDir"></label><label>电影子目录<input id="movieDir"></label>
    <label class="wide">Jellyfin 内的剧集路径<input id="jfPath" placeholder="/media/tv"></label>
+   <label class="wide">Jellyfin 内的电影路径<input id="jfMoviePath" placeholder="默认在剧集目录同级，使用电影子目录名"></label>
   </div><p id="paths"></p></article>
   <article class="panel"><label class="switch"><span><strong>允许按需下载</strong><small>需要 Jellyfin 和夸克。允许从详情页提交下载、补集及追更任务。</small></span><input type="checkbox" id="download"></label>
   <p>默认关闭。启用后只处理你提交的任务及其后续追更或等源补齐。只保存你有权使用的资源。</p></article>
+  <article class="panel"><label class="switch"><span><strong>允许移入媒体回收站</strong><small>请先核对上方两组路径。启用后，登录用户可逐集或逐部确认移除视频和同名字幕，也可以恢复。回收站占用原磁盘空间。</small></span><input type="checkbox" id="mediaManage"></label></article>
  </section>
  <section id="tasks" hidden>
   <article class="panel"><div class="head"><i class="service tm" data-symbol="clock"></i><div><h3>金山文档 · 动漫库</h3><p>读取公开片单，增补动漫和备用片源。不会下载视频。</p></div></div>

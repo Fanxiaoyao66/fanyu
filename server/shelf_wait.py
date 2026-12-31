@@ -141,7 +141,12 @@ class SourceWatches:
 
     def after_source_job(self, k, j, v):
         x = self.idx.get(k, {})
-        if j.get("seriesOnly") or x.get("verifiedExtra") or x.get("manualConfirmed"):
+        if (
+            j.get("versionId")
+            or j.get("seriesOnly")
+            or x.get("verifiedExtra")
+            or x.get("manualConfirmed")
+        ):
             return
         w = self.current.get("waiting", {}).get(k)
         if j.get("sourceRetry") and not w:

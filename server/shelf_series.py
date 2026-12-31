@@ -20,7 +20,7 @@ NO = re.compile(
     r"漫画|漫畫|配音花絮|真人|実写|live.?action|电视剧|日剧|舞台剧|訪談|访谈|花絮|剧透|音轨|音声|字幕包|字幕档|字[体體]|特報|予告|預告|预告|映像特典|宣传片|菜单|無字幕特典|(?<![A-Z])(?:NCOP|NCED|OPED|MENU|CM|PV|MV|EXTRAS?|CREDITLESS|FONTS?|SAMPLES?|TRAILER|BONUS|INTERVIEW|MAKING|PREVIEW|PROMO)(?![A-Z])",
     re.I,
 )
-FILM = re.compile(r"剧场版|劇場版|映画|电影|電影|(?<!\w)(?:movie|gekijouban)\b", re.I)
+FILM = extras.MOVIE
 OVA = re.compile(r"(?<![a-z])(?:ova|oad|oda)(?![a-z])", re.I)
 SP = re.compile(
     r"番外|特典|特别篇|特別篇|总集篇|總集篇|小剧场|(?<![a-z])(?:SPs?|SPECIALS?|MiniAnime)(?![a-z])",
@@ -411,6 +411,8 @@ def resolve(snapshots, owners, selected):
                     rec["eps"] = sorted(set(rec["files"].values()))
                 continue
             hit = choose(qs, path, inner, typ, sn, y, files, al, infos, direct, owner)
+            if not hit and typ == "TV":
+                hit = extras.roman_season(qs, direct, root, files, sn, y, infos, epnum)
             if not hit:
                 if typ != "TV" or sn and sn != season(parent):
                     review.add(triage.note(pending, owner, sn, code, path, typ, files))
@@ -582,6 +584,7 @@ def enrich(meta, prior):
 
 def run():
     global source_rows
+    import shelf_manual
     lock = open(PR / "series-build.lock", "a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     refresh = open(META / "refresh.lock", "r")
@@ -609,11 +612,13 @@ def run():
     }
     prior = PR / "series-test.json" if "--test" in sys.argv else out
     last = load(prior) if prior.exists() else {}
+    manual = shelf_manual.claims(shelf_manual.ledger())
     sig = hashlib.sha256(
         repr(
             (
                 sorted((k, v["stamp"]) for k, v in snapshots.items()),
                 sorted(owners.items()),
+                sorted(manual),
                 inactive,
                 raw["created"],
                 datetime.date.today(),
@@ -631,6 +636,7 @@ def run():
             and out.stat().st_mtime_ns > (PR.parent / "site/catalog.js").stat().st_mtime_ns
         )
     found, meta, review, evidence = resolve(snapshots, owners, sel)
+    extras.reserve_manual(found, meta, manual)
     more = enrich(meta, last)
     for k, row in list(more.get("records", {}).items()):
         if (
@@ -658,6 +664,9 @@ def run():
         **summary,
         **more,
     )
+    extras.keep_manual_evidence(result, last, manual, snapshots)
+    if manual != shelf_manual.claims(shelf_manual.ledger()):
+        raise RuntimeError("核对记录已变动，等待下轮重新核对")
     print(
         "inventory",
         len(snapshots),

@@ -205,12 +205,11 @@ def shelf_pick(acc, spec):
     exact = []
     for fid, nm, size in desired:
         v = byid[str(fid)]
-        if (
-            not size
-            or v["size"] != size
-            or v["file_name"] != nm
-            or not (VIDEO.search(nm) or ARCHIVE.search(nm) or archive_format(nm, share_id=pwd))
-        ):
+        if spec.get("purpose") == "subtitle":
+            allowed = 0 < size < 16 * 1024**2 and re.search(r"\.(ass|srt|ssa|vtt)\Z", nm, re.I)
+        else:
+            allowed = VIDEO.search(nm) or ARCHIVE.search(nm) or archive_format(nm, share_id=pwd)
+        if not size or v["size"] != size or v["file_name"] != nm or not allowed:
             raise ValueError("source changed")
         exact.append(v)
     label = hashlib.sha256((str(pwd) + "/" + str(folder)).encode()).hexdigest()[:22]
@@ -254,7 +253,11 @@ def shelf_pick(acc, spec):
             raise ValueError("saved file conflict")
     if pending:
         acc.save_file(
-            [v["fid"] for v in pending], [v["share_fid_token"] for v in pending], target, pwd, stoken
+            [v["fid"] for v in pending],
+            [v["share_fid_token"] for v in pending],
+            target,
+            pwd,
+            stoken,
         )
         for wait in (1, 2, 3, 4, 6, 8, 10):
             time.sleep(wait)
@@ -285,7 +288,9 @@ def shelf_tree(acc, root, hot):
     import hashlib, os
 
     cache_file = (
-        os.path.join(CFG_DIR, ".fanyu-tree-") + hashlib.sha256(root.encode()).hexdigest()[:12] + ".json"
+        os.path.join(CFG_DIR, ".fanyu-tree-")
+        + hashlib.sha256(root.encode()).hexdigest()[:12]
+        + ".json"
     )
     try:
         with open(cache_file) as f:
@@ -325,7 +330,11 @@ def shelf_tree(acc, root, hot):
                 if not v.get("dir")
             ]
             seasons.append({"name": sea["file_name"], "files": files})
-        result[str(show["fid"])] = {"key": key, "time": now, "show": {"name": name, "seasons": seasons}}
+        result[str(show["fid"])] = {
+            "key": key,
+            "time": now,
+            "show": {"name": name, "seasons": seasons},
+        }
         fresh += 1
     if result:
         import tempfile
@@ -393,7 +402,9 @@ def main():
                             "name": f["file_name"],
                             "fid": f["fid"],
                             "size": f["size"],
-                            "archive_format": archive_format(f["file_name"], show=show["file_name"]),
+                            "archive_format": archive_format(
+                                f["file_name"], show=show["file_name"]
+                            ),
                         }
                         for f in ls(acc, sea["fid"])
                         if not f.get("dir")
@@ -431,6 +442,9 @@ def main():
         scan_errors = []
         visited = set()
 
+        # Capture small text tracks during the existing walk, including subtitle-only directories.
+        subtitles = []
+
         def walk(fid, path, depth):
             if depth > 32 or len(visited) >= 10000:
                 scan_errors.append({"path": path, "error": "scan_limit"})
@@ -443,13 +457,29 @@ def main():
             except Exception as exc:
                 scan_errors.append({"path": path, "error": str(exc)[:160]})
                 return
+            for it in items:
+                if (
+                    not it.get("dir")
+                    and re.search(r"\.(ass|srt|ssa|vtt)\Z", it["file_name"], re.I)
+                    and 0 < it.get("size", 0) < 16 * 1024**2
+                ):
+                    subtitles.append(
+                        dict(
+                            folder=str(fid),
+                            path=path or "/",
+                            fid=str(it["fid"]),
+                            name=it["file_name"],
+                            size=it["size"],
+                        )
+                    )
             vids = [it for it in items if not it.get("dir") and VIDEO.search(it["file_name"])]
             arcs = [
                 it
                 for it in items
                 if not it.get("dir")
                 and (
-                    ARCHIVE.search(it["file_name"]) or archive_format(it["file_name"], share_id=pwd_id)
+                    ARCHIVE.search(it["file_name"])
+                    or archive_format(it["file_name"], share_id=pwd_id)
                 )
             ]
             pws = [it for it in items if not it.get("dir") and PWTXT.search(it["file_name"])]
@@ -524,6 +554,7 @@ def main():
                 "title_guess": title_guess,
                 "folders": folders,
                 "passwords": passwords,
+                "subtitles": subtitles,
                 "scan_complete": not scan_errors,
                 "scan_errors": scan_errors,
             }
@@ -575,7 +606,11 @@ def main():
                     {
                         "count": len(files),
                         "files": [
-                            {"fid": x.get("fid"), "name": x.get("file_name"), "size": x.get("size", 0)}
+                            {
+                                "fid": x.get("fid"),
+                                "name": x.get("file_name"),
+                                "size": x.get("size", 0),
+                            }
                             for x in files
                         ],
                     }
@@ -683,7 +718,9 @@ def main():
         stoken = st["data"]["stoken"]
         SUB = re.compile(r"\.(ass|srt|ssa|sub|vtt)$", re.I)
         SEASON_AR = re.compile(r"\bS(\d{1,2})\b|[Ss]eason\s*(\d{1,2})|第\s*(\d{1,2})\s*[季期]")
-        SEASON_CN = re.compile(r"第\s*([一二三四五六七八九十]+)\s*[季期]")  # 中文数字季号:第一季/第二季
+        SEASON_CN = re.compile(
+            r"第\s*([一二三四五六七八九十]+)\s*[季期]"
+        )  # 中文数字季号:第一季/第二季
         CN_NUM = {
             "一": 1,
             "二": 2,
@@ -816,7 +853,18 @@ def main():
         SEA = re.compile(
             r"\bS(\d{1,2})\b|[Ss]eason\s*(\d{1,2})|第\s*([0-9一二三四五六七八九十]+)\s*[季期]"
         )
-        CN = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+        CN = {
+            "一": 1,
+            "二": 2,
+            "三": 3,
+            "四": 4,
+            "五": 5,
+            "六": 6,
+            "七": 7,
+            "八": 8,
+            "九": 9,
+            "十": 10,
+        }
 
         def sea_of(s):
             for m in SEA.finditer(s or ""):
@@ -850,7 +898,9 @@ def main():
                 acc.delete(old)
         except Exception:
             pass
-        retry(lambda: acc.save_file([f[0] for f in found], [f[1] for f in found], tf, pwd_id, stoken))
+        retry(
+            lambda: acc.save_file([f[0] for f in found], [f[1] for f in found], tf, pwd_id, stoken)
+        )
         time.sleep(3)
         saved = {it["file_name"]: it for it in ls(acc, tf) if not it.get("dir")}
         out = []
@@ -910,7 +960,11 @@ def main():
         def sclang(nm):
             low = nm.lower()
             return (
-                (".sc." in low) or ("简" in nm) or ("chs" in low) or ("[gb]" in low) or ("_sc" in low)
+                (".sc." in low)
+                or ("简" in nm)
+                or ("chs" in low)
+                or ("[gb]" in low)
+                or ("_sc" in low)
             )
 
         sub = next((s for s in subs if sclang(s["file_name"])), (subs[0] if subs else None))

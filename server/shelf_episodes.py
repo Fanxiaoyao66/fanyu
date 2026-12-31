@@ -1,6 +1,7 @@
 """Map source numbers to logical episode numbers and to an existing library layout."""
 
 from shelf_jobs import *
+from shelf_quality import annotate
 import time, os, hashlib, collections
 from link_audit import inventory_units, episode, season_hints
 
@@ -117,33 +118,6 @@ def enrich(idx, view):
             l["missing"] = missing(x, l)
 
 
-def score(blob, quality="auto", group=""):
-    b = blob.lower()
-    pts = 0
-    high = bool(re.search("2160|4k|uhd", b))
-    full = "1080" in b
-    pts += (
-        (50 if quality == "1080" else 26)
-        if full and not high
-        else (42 if quality != "1080" else 12)
-        if high
-        else 5
-    )
-    if quality == "4k" and high:
-        pts += 18
-    if re.search("简|简繁|chs|gb_?jp|scjp|简体", b):
-        pts += 12
-    if re.search("内封|内嵌|双语|scjp|chs_jp", b):
-        pts += 6
-    if re.search("bd.?rip|blue?ray|bdrip", b):
-        pts += 5
-    if re.search("x265|h265|hevc|10.?bit", b):
-        pts += 4
-    if group and norm(group) in norm(b):
-        pts += 150
-    return pts
-
-
 def offsets(x):
     prior = x.get("tm_seasons", {})
     sn = x["season"]
@@ -241,29 +215,20 @@ def candidates(x, probe, quality="auto", group="", pin="", extra=False):
         ):
             continue
         release = hashlib.sha256((str(f["fid"]) + "|" + path).encode()).hexdigest()[:12]
-        # Keep distinct releases inside the same directory; rank the actual file, not a sample.
-        count = len({n for n, v in keep if n > offset and (not expected or n - offset <= expected)})
         for n, v in keep:
             logical = n - offset
             if logical < 1 or (expected and logical > expected) or "B Part" in v["name"]:
                 continue
-            blob = path.split("/")[-1] + " " + v["name"]
-            rank = (
-                score(blob, quality, group)
-                + (28 if release == pin else 0)
-                + (3 if not offset else 0)
+            item = dict(
+                v,
+                logical=logical,
+                number=n,
+                folder=str(f["fid"]),
+                folderPath=path,
+                release=release,
+                label=path.split("/")[-1][:112] or v["name"][:112],
             )
-            valid.append(
-                dict(
-                    v,
-                    logical=logical,
-                    number=n,
-                    folder=str(f["fid"]),
-                    release=release,
-                    rank=(int(v["kind"] == "video"), rank, count, v["size"]),
-                    label=path.split("/")[-1][:112] or v["name"][:112],
-                )
-            )
+            valid.append(annotate(item, quality, group, x.get("dur"), pin))
     out = collections.defaultdict(list)
     for v in valid:
         out[v["logical"]].append(v)
@@ -271,6 +236,10 @@ def candidates(x, probe, quality="auto", group="", pin="", extra=False):
 
 
 def matches_title(x, path, filename):
+    from shelf_companions import film_alias
+
+    if x.get("movie") and film_alias(x, filename):
+        return True
     # User-supplied shares need positive title evidence and separate season evidence.
     leaf = Path(filename).stem
 

@@ -5,7 +5,7 @@ from shelf_episodes import *
 from shelf_transfer import BASE
 from shelf_jf import Client
 from shelf_index import status as inventory_status
-from settings import JELLYFIN
+from settings import JELLYFIN, MEDIA_MANAGE
 from shelf_wait import SourceWatches, Reject
 from shelf_activity import Activity
 
@@ -96,6 +96,9 @@ class State(SourceWatches):
                     if self.jf.token:
                         raise
                     view = self.jf.load(idx)
+                import shelf_media
+
+                shelf_media.decorate(self.jf, view)
                 unavailable = False
                 try:
                     rows = tasks()
@@ -367,7 +370,26 @@ class State(SourceWatches):
             a += ["--shelf-group", j["group"]]
         if j.get("ep"):
             a += ["--shelf-ep", str(j["ep"])]
+        if j.get("versionId"):
+            a += ["--shelf-version", j["versionId"]]
         return a
+
+    def versions(self, k, ep):
+        if (
+            not isinstance(k, str)
+            or k not in self.idx
+            or type(ep) is not int
+            or not 1 <= ep <= 3000
+        ):
+            raise Reject("作品或集号无效")
+        preview = self.previews.get(k, {})
+        if (
+            preview.get("loading")
+            or ts() - preview.get("stamp", 0) >= 2700
+            or "versions" not in preview
+        ):
+            raise Reject("片源预览已过期，请重新预览")
+        return preview["versions"].get(str(ep), [])
 
     def enqueue(self, k, mode, req, automatic=False, source_retry=False):
         if k not in self.idx:
@@ -383,6 +405,20 @@ class State(SourceWatches):
         ):
             raise Reject("附属作品请单独选择下载")
         ep = req.get("ep", 0) if mode == "episode" else 0
+        version = req.get("versionId", "") if not automatic else ""
+        if version or "versionId" in req and not automatic:
+            if (
+                not isinstance(version, str)
+                or not re.fullmatch("[a-f0-9]{32}", version)
+                or mode != ("download" if x["movie"] else "episode")
+                or source_retry
+                or req.get("seriesOnly")
+                or req.get("auto")
+                or not any(
+                    r.get("versionId") == version for r in self.versions(k, 1 if x["movie"] else ep)
+                )
+            ):
+                raise Reject("所选版本已变化，请重新预览")
         if x.get("manualConfirmed") and mode == "episode" and ep not in x["manualEpisodes"]:
             raise Reject("该集未手动确认")
         if x["movie"] and (l or mode != "download"):
@@ -443,6 +479,9 @@ class State(SourceWatches):
             next=ts() + 7200,
             **self.prefs(req),
         )
+        if version:
+            meta["versionId"] = version
+            meta["auto"] = False
         if mode == "episode":
             if busy and (old["dest"] != dest or old["linkhash"] != meta["linkhash"]):
                 raise Reject("片源或目标目录已变化，请刷新")
@@ -456,6 +495,14 @@ class State(SourceWatches):
             self.summarize(jobs[k])
         else:
             jobs[k] = meta
+        if version:
+            waiting = self.current.get("waiting", {}).get(k)
+            if waiting:
+                waiting["episodes"] = [
+                    n for n in waiting["episodes"] if n != (1 if x["movie"] else ep)
+                ]
+                if not waiting["episodes"]:
+                    self.current["waiting"].pop(k, None)
         self.ready.notify_all()
 
     def do(self, k, job):
@@ -602,6 +649,20 @@ class State(SourceWatches):
         act = req.get("action")
         if self.restarting:
             raise Reject("设置正在应用")
+        if act == "versions":
+            with self.mutex:
+                return 200, {"items": self.versions(req.get("id"), req.get("ep"))}
+        if act in (
+            "mediaPreview",
+            "mediaTrash",
+            "mediaList",
+            "mediaRestore",
+            "mediaPurgePreview",
+            "mediaPurge",
+        ):
+            import shelf_media
+
+            return 200, shelf_media.action(self, req)
         if act in ("manualReview", "manualConfirm", "manualList", "manualUndo"):
             import shelf_manual
 
@@ -715,6 +776,7 @@ class State(SourceWatches):
                 "quark": qauth,
                 "jellyfin": bool(JELLYFIN),
                 "downloads": DOWNLOADS,
+                "mediaManage": MEDIA_MANAGE and bool(JELLYFIN),
                 "inventory": inventory_status(),
                 "library": lib,
                 "manual": self.current["manual"].copy(),
@@ -723,7 +785,7 @@ class State(SourceWatches):
                 "backups": self.source_rows(),
                 "waiting": self.waiting_rows(),
                 "preview": {
-                    k: {a: b for a, b in v.items() if a != "signatures"}
+                    k: {a: b for a, b in v.items() if a not in ("signatures", "versions")}
                     for k, v in self.previews.items()
                     if ts() - v["stamp"] < 2700
                 },

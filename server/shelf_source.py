@@ -1,6 +1,7 @@
 """Bounded read-only Quark inspection. Cache contains metadata, never direct URLs or cookies."""
 
 from shelf_episodes import *
+from shelf_quality import version_id
 from shelf_links import entries, ident, public_part, ref
 from shelf_transfer import BASE, atomic
 import subprocess, concurrent.futures as cf, fcntl, contextlib
@@ -41,11 +42,21 @@ def inspect_link(link, ttl=2700):
         raise ValueError("未知链接")
     key = hashlib.sha256(link.encode()).hexdigest()
     p = BASE / "cache" / (key + ".json")
-    if p.exists() and time.time() - p.stat().st_mtime < ttl:
-        return read(p)
-    with source_lock("probe:" + key):
+
+    def cached():
         if p.exists() and time.time() - p.stat().st_mtime < ttl:
-            return read(p)
+            data = read(p)
+            if "subtitles" in data:
+                return data
+        return None
+
+    data = cached()
+    if data is not None:
+        return data
+    with source_lock("probe:" + key):
+        data = cached()
+        if data is not None:
+            return data
         j = qapi("probe", link, "--readonly")
         if j.get("error") and re.search(
             r"失效|过期|已取消|已删除|不存在|违规|禁止访问|expired|deleted|not found",
@@ -55,6 +66,8 @@ def inspect_link(link, ttl=2700):
             raise ShareExpired()
         if not j.get("scan_complete") or j.get("error"):
             raise ValueError("分享暂时无法核对")
+        # Older external workers cannot return subtitle metadata. Do not reprobe on every request.
+        j.setdefault("subtitles", [])
         atomic(p, j)
         return j
 
@@ -63,9 +76,35 @@ class ShareExpired(Exception):
     pass
 
 
-def clean_label(s):
-    s = re.split(r"(?i)密码|解压码|提取码|https?://|passw(?:or)?d|pwd[=:]|pan\.quark", s)[0]
-    return re.sub(r"[\x00-\x1f]+", " ", s).strip()[:84] or "未命名版本"
+def clean_label(s, limit=84):
+    s = re.split(
+        r"(?i)密码|密碼|解压码|提取码|https?[:：]|passw(?:or)?d|pwd\s*[:=]|pan\.quark|"
+        r"\b(?:cookie|token|stoken|fid|auth)\s*[:=]",
+        s,
+    )[0]
+    return (
+        re.sub(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+", " ", s).strip()[:limit]
+        or "未命名版本"
+    )
+
+
+def public_versions(pool):
+    return {
+        str(n): [
+            dict(
+                v["details"],
+                versionId=v["versionId"],
+                label=v["label"],
+                file=clean_label(v["name"], 200),
+                size=v["size"],
+                kind=v["kind"],
+                sourceNo=v["source"] + 1,
+                recommended=i == 0,
+            )
+            for i, v in enumerate(rows)
+        ]
+        for n, rows in pool.items()
+    }
 
 
 def configured(k):
@@ -122,16 +161,7 @@ def verified_videos(d, proof, quality, group, episodes=(1,), manual=False):
                 continue
             if key in picked:
                 return {}  # Same path, title and size no longer identify a unique file.
-            label = f["path"].rsplit("/", 1)[-1] + " " + title
-            chinese = bool(
-                re.search(
-                    r"简[中体繁日]?|繁[中体日]?|内嵌|内封|双语|中文|chs|cht|gbjp|scjp|(?<![a-z])(?:sc|gb|big5|zh)(?![a-z])",
-                    label,
-                    re.I,
-                )
-            )
-            rank = (score(label, quality, group) + (40 if chinese else 0), size)
-            picked[key] = dict(v, folder=folder, label=title, rank=rank, number=number)
+            picked[key] = dict(v, folder=folder, folderPath=f["path"], label=title, number=number)
     output = collections.defaultdict(list)
     for video in picked.values():
         output[video["number"]].append(video)
@@ -161,26 +191,23 @@ def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None):
         except Exception:
             return {}, "unavailable"
         try:
+            original = d
             d = verified_probe(x, url, d)
             if verified:
                 options = verified_videos(d, x["proof"][ref(url)], quality, group, episodes, manual)
             elif film_choice:
-                pair = film_choice(x, d, lambda b: score(b, quality, group))
                 options = {}
-                if pair:
-                    folder, v = pair
+                for folder, v in film_choice(x, d, all_versions=True):
                     if not extra or matches_title(x, folder["path"], v["name"]):
-                        options = {
-                            1: [
-                                dict(
-                                    v,
-                                    folder=str(folder["fid"]),
-                                    label=v["name"],
-                                    rank=(1, score(v["name"], quality, group), 1),
-                                    number=1,
-                                )
-                            ]
-                        }
+                        options.setdefault(1, []).append(
+                            dict(
+                                v,
+                                folder=str(folder["fid"]),
+                                folderPath=folder["path"],
+                                label=v["name"],
+                                number=1,
+                            )
+                        )
             else:
                 options = candidates(x, d, quality, group, pin, extra)
             proof = x.get("proof", {}).get(ref(url))
@@ -208,6 +235,15 @@ def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None):
                         passwords=d.get("passwords", []),
                         label=clean_label(v["label"]),
                     )
+                    v["versionId"] = version_id(x["id"], no, v)
+                    external = ""
+                    if original.get("subtitles"):
+                        with contextlib.suppress(Exception):
+                            from shelf_subtitles import hints
+
+                            external = hints(x, v, original)
+                    if external or verified or film_choice:
+                        annotate(v, quality, group, x.get("dur"), pin, external)
             return options, "ok"
         except Exception:
             return {}, "mismatch"
@@ -261,6 +297,8 @@ def profile(k, x, l, quality="auto", group="", pin="", ttl=2700, film_choice=Non
     return dict(
         stamp=int(time.time()),
         available=sorted(top),
+        versions=public_versions(pool),
+        externalEpisodes=sorted(n for n, v in top.items() if v["details"]["external"]),
         episodeSizes={str(n): v["size"] for n, v in top.items()},
         size=sum(v["size"] for v in picks),
         archives=sum(v["kind"] == "archive" for v in picks),

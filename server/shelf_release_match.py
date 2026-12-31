@@ -20,7 +20,7 @@ _PART = re.compile(
 _GROUP = re.compile(r"^\s*[\[【]([^\]】]{1,65})[\]】]\s*")
 _FORMAT = re.compile(
     r"(?i)剧场版|劇場版|映画|电影版?|電影版?|特别篇|特別篇|"
-    r"(?<![a-z])(?:(?:the[\W_]+)?movie|gekijou?ban|eiga|ova|oad|oav|special|sp)(?![a-z])"
+    r"(?<![a-z])(?:(?:the[\W_]+)?movie|gekij(?:ou?|oo|ō|ô)[ ._-]*ban|eiga|ova|oad|oav|special|sp)(?![a-z])"
 )
 _TECH = re.compile(
     r"(?i)(?<![a-z0-9])(?:bd(?:rip)?|web[-_. ]?(?:dl|rip)|blu[-_. ]?ray|remux|"
@@ -97,8 +97,18 @@ def attach(pending, pools, selected, bg, films, graph, found, meta, M, S):
         for q in roots[root]:
             related_ids.update(graph.get(q["al"], ()))
             related_ids.update(related[q["al"]])
+        # Restrict the additional hop to a film's own movie sequel/prequel chain.
+        indirect = set()
+        for aid in related_ids:
+            if films.get(aid, {}).get("fmt") == "MOVIE":
+                indirect.update(
+                    other
+                    for other in films[aid]["links"]
+                    if films.get(other, {}).get("fmt") == "MOVIE"
+                )
+        indirect.difference_update(related_ids)
         results = []
-        for aid in sorted(related_ids):
+        for aid in sorted(related_ids | indirect):
             if aid not in films or len(by_al[aid]) != 1:
                 continue
             k, q = by_al[aid][0]
@@ -172,7 +182,7 @@ def attach(pending, pools, selected, bg, films, graph, found, meta, M, S):
             slot = [(d, n) for sn, d, n in cached(root).get("seasons", []) if sn == 0]
             if slot == [(when, 1)] and films[aid]["fmt"] == "OVA":
                 singleton = aid
-        return base, results, singleton
+        return base, results, singleton, indirect
 
     hits = {}
     claims = defaultdict(set)
@@ -182,7 +192,7 @@ def attach(pending, pools, selected, bg, films, graph, found, meta, M, S):
         if not m or m[1] not in parents:
             continue
         root = m[1]
-        base, choices, singleton = options(root)
+        base, choices, singleton, indirect = options(root)
         if not base or not choices:
             continue
         for code, path, typ, files in units:
@@ -212,6 +222,13 @@ def attach(pending, pools, selected, bg, films, graph, found, meta, M, S):
                 sn = extras.S00.search(name)
                 if sn and len(extras.S00.findall(name)) != 1:
                     continue
+                roman = extras.roman_file(name, typ) if typ == "MOVIE" else ""
+                if (
+                    roman
+                    and extras.SIDE.search(path.rsplit("/", 1)[-1])
+                    and not extras.SIDE.search(name)
+                ):
+                    roman = ""
                 winners = []
                 for k, q, route, f, aliases in choices:
                     movie = route.startswith("movie/")
@@ -221,9 +238,19 @@ def attach(pending, pools, selected, bg, films, graph, found, meta, M, S):
                         continue
                     if sn and (movie or not route.endswith("/episode/" + str(int(sn[1])))):
                         continue
-                    if f["fmt"] == "MOVIE" and (typ != "MOVIE" or extras.OVA.search(name)):
+                    if f["fmt"] == "MOVIE" and (
+                        typ != "MOVIE" or extras.OVA.search(name) or extras.SPECIAL.search(name)
+                    ):
                         continue
                     if not movie and extras.MOVIE.search(name):
+                        continue
+                    official = bool(
+                        roman
+                        and movie
+                        and f["fmt"] == "MOVIE"
+                        and any(extras.roman_title(t, typ) == roman for t in f["titles"] if t)
+                    )
+                    if not official and q["al"] in indirect:
                         continue
                     matches = terms & aliases
                     if not matches:
@@ -233,9 +260,8 @@ def attach(pending, pools, selected, bg, films, graph, found, meta, M, S):
                             for a in aliases - base:
                                 if t.startswith(a) and t[len(a) :] in aliases - base:
                                     matches.add(a)
-                    if not matches - base:
-                        # A plain series title only identifies a release with explicit S00
-                        # numbering or a year plus film marker, never by elimination alone.
+                    if not official and not matches - base:
+                        # A year and file size alone cannot identify an eponymous movie.
                         same_ova = (
                             not movie
                             and typ == "OVA"
@@ -248,14 +274,28 @@ def attach(pending, pools, selected, bg, films, graph, found, meta, M, S):
                             and bool(terms & base)
                             and f["minutes"] >= 10
                         )
-                        if not same_ova and (
-                            not matches or not (sn or movie and years and extras.MOVIE.search(name))
-                        ):
+                        if not same_ova and not (matches and sn):
                             continue
-                    winners.append((k, q, route, f))
+                    winners.append((k, q, route, f, official))
                 if len(winners) != 1:
                     continue
-                k, q, route, f = winners[0]
+                k, q, route, f, official = winners[0]
+                if official and k in found:
+                    prior_record = found[k]
+                    record = meta.get(k) or selected.get(k) or {}
+                    if (
+                        prior_record.get("verifiedExtra")
+                        and prior_record.get("root") == root
+                        and prior_record.get("route") == record.get("route") == route
+                        and record.get("al") == q["al"]
+                        and record.get("mal") == q["mal"]
+                        and not prior_record.get("manualConfirmed")
+                    ):
+                        prior_record["refs"].setdefault(code, dict(files={}, eps=[1]))["files"][
+                            key
+                        ] = 1
+                        used.add(key)
+                    continue
                 if k in found or k in meta or k in selected or route in occupied:
                     continue
                 if q["al"] in known_al or q["mal"] in known_mal:
