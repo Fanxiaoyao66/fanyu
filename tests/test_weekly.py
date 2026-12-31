@@ -29,7 +29,7 @@ class WeeklyTests(unittest.TestCase):
 
 
 def check():
-    import datetime, gzip, time
+    import datetime, gzip, threading, time
     from unittest.mock import patch
 
     sys.path.insert(0, str(ROOT / "server"))
@@ -139,12 +139,20 @@ def check():
     assert all(p.read_bytes() == b for p, b in before.items())
     assert not catalog.PUBLISHING.exists()
     # Exercise the scheduler itself without any wall-clock sleep or external HTTP.
+    workers = []
+    real_thread = threading.Thread
+
+    def capture_worker(*args, **kwargs):
+        worker = real_thread(*args, **kwargs)
+        workers.append(worker)
+        return worker
+
     with patch.object(owner.jobs.closed, "wait", side_effect=[False, True]):
-        owner.jobs.schedule()
-    for _ in range(200):
-        if not owner.jobs.running:
-            break
-        time.sleep(0.05)
+        with patch("maintenance.threading.Thread", side_effect=capture_worker):
+            owner.jobs.schedule()
+    assert len(workers) == 1, "expected exactly one weekly catch-up"
+    workers[0].join(timeout=15)
+    assert not workers[0].is_alive() and not owner.jobs.running
     assert owner.jobs.results["kdocs"]["ok"]
     history = sync.history({}, True)
     success = history["runs"][0]

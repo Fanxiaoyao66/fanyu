@@ -140,9 +140,13 @@ class Maintenance:
         finally:
             with self.lock:
                 self.next_weekly = 0
-                self.running = self.stage = ""
                 self.results["kdocs"] = dict(time=history.now(), ok=ok, message=message)
-                write(REPORT, self.results)
+                # Readers use running as the completion flag. Publish the
+                # result before clearing it, even if the report cannot be saved.
+                try:
+                    write(REPORT, self.results)
+                finally:
+                    self.running = self.stage = ""
 
     def run(self, name):
         commands = {
