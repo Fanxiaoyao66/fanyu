@@ -374,6 +374,55 @@ button.markBtn:hover{border-color:var(--accent)}
 .newRow span{display:grid;gap:3px}
 .newRow svg{color:var(--main);flex:none}
 .newRow:hover strong{color:var(--main)}
+.discover:before{display:none}
+.discover .scanhead{margin:16px 0 12px;padding:16px 18px;border-radius:12px}
+.discover .scanhead .discPaused{color:var(--warn)}
+.discover .scanhead progress{margin:11px 0 12px;height:6px}
+.discStats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px 6px;margin:0;padding:2px 0;font-variant-numeric:tabular-nums}
+.discStats dt{font-size:12px;color:var(--dim);line-height:1.4}
+.discStats dd{margin:3px 0 0;font-size:18px;font-weight:650;line-height:1.25}
+.discover .scanhead p,#discSummary p{line-height:1.6;font-size:13px;margin:8px 0}
+.discover .scanhead .discNotice{padding:10px 0 0;border-top:1px solid var(--line);color:var(--fg)}
+.discover .discTabs{gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:0}
+.discover .discTabs button{font-size:15px;padding:11px 12px;border-radius:0;line-height:1.4}
+.discover .discTabs button[aria-pressed=true]{background:none;box-shadow:inset 0 -2px var(--main)}
+#discSummary{margin:14px 0;font-size:13px;line-height:1.7}
+#discSummary b{display:block;font-weight:600}
+.discTools{display:flex;align-items:center;gap:10px;margin:14px 0 10px}
+.discTools label,.discTools select{min-width:0;background:var(--subtle);min-height:40px;border-radius:10px;padding:0 12px;font-size:14px;border:1px solid transparent}
+.discTools label{flex:1;display:flex;align-items:center;gap:8px}
+.discTools label:focus-within{border-color:var(--accent)}
+.discTools label svg{width:16px;height:16px;flex:none;color:var(--dim)}
+.discTools input{width:100%;height:38px;padding:0}
+.discTools input:focus-visible{outline:none}
+.discTools select{width:36%;text-overflow:ellipsis}
+#discGroups,#discPages{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#discGroups button,#discPages button{font-size:13px;line-height:1.5;border-radius:8px;color:var(--dim);padding:7px 10px}
+#discGroups button[aria-pressed=true]{color:var(--main);background:var(--tint);font-weight:650}
+#discGroups button:hover,#discPages button:enabled:hover,.discover button.newRow:hover{background:var(--subtle)}
+#discCount{margin:12px 0 6px;color:var(--dim);font-size:13px;line-height:1.6;scroll-margin-top:22px}
+.discover .newRow{padding:13px 4px}
+.discover .newRow span{min-width:0;gap:4px}
+.discover .newRow small{font-size:13px;line-height:1.6}
+.discover div.newRow strong{font-weight:550;color:var(--dim)}
+#discPages{justify-content:center;color:var(--dim);font-size:13px;gap:14px;line-height:1.5}
+#discPages:not(:empty){margin-top:12px}
+#discPages button{border:1px solid var(--line);color:var(--fg);padding:8px 14px}
+#discPages button:disabled{opacity:.45;cursor:default}
+@media(max-width:600px){
+ .discover .scanhead{padding:13px 14px}
+ .discover .scanhead b{font-size:16px}
+ .discStats{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .discStats dd{font-size:16px}
+ .discover .discTabs{gap:4px}
+ .discover .discTabs button{padding:11px 8px;font-size:14px}
+ .discTools{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+ .discTools select{width:100%}
+ #discGroups{gap:5px}
+ #discGroups button{padding:7px 8px}
+ .discover .newRow strong{font-size:14px}
+ .discover .newRow small{font-size:12px}
+}
 @media(max-width:760px){
  #scanEntry{font-size:12px;gap:4px;padding:4px 0;margin-left:auto}
  #scanEntry .icon{display:none}

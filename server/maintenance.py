@@ -12,7 +12,12 @@ META = DATA / "anime-meta"
 REPORT = PR / "maintenance.json"
 PICKS = PR / "picks.json"
 MODEL = META / "bge"
-TASKS = {"refresh": "更新元数据", "series": "识别系列", "recommend": "生成推荐", "kdocs": "同步金山文档"}
+TASKS = {
+    "refresh": "更新元数据",
+    "series": "识别系列",
+    "recommend": "生成推荐",
+    "kdocs": "同步金山文档",
+}
 
 
 def load(path):
@@ -74,7 +79,18 @@ class Maintenance:
             scanning=bool(self.crawler and self.crawler.poll() is None),
             inventory={
                 k: inventory[k]
-                for k in ("total", "states", "reason", "at", "interval")
+                for k in (
+                    "total",
+                    "states",
+                    "reason",
+                    "at",
+                    "interval",
+                    "retryAt",
+                    "nextDue",
+                    "isolated",
+                    "omitted",
+                    "until",
+                )
                 if k in inventory
             },
             model=all((MODEL / n).is_file() for n in ("model_quantized.onnx", "tokenizer.json")),

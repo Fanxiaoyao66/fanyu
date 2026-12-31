@@ -84,9 +84,15 @@ function paint(d){
  if($('qrBox').open)paintQR(q)
  const m=d.maintenance
  text('modelNote',(m.model?'BGE 已就绪':'首次运行自动获取 BGE')+' · '+(m.full?'本地完整索引':'精简索引'))
- const inv=m.inventory, done=inv.states?.done||0
+ const inv=m.inventory||{},counts=inv.states||{}
+ const checked=['done','expired','review','partial'].reduce((n,k)=>n+(counts[k]||0),0)
  $('resume').hidden=inv.reason!=='verify'||!m.scanning
- text('scanNote',m.scanning?('已检查 '+done+' / '+(inv.total||0)+' 个分享 · '+({rate:'限流，等待恢复',verify:'需要登录验证',idle:'等待下次巡检',busy:'下载优先，已让行',network:'网络重试中'}[inv.reason]||'巡检中')):'巡检未运行')
+ const gate={rate:'夸克限流，全部巡检暂停',verify:'全部巡检暂停，请完成登录验证',day:'今日额度用完',hour:'本小时额度用完',network:'网络冷却中',busy:'已为下载让行',idle:'等待下次巡检'}
+ const summary=[gate[inv.reason]||'巡检中','已检查 '+checked+' / '+(inv.total||0)+' 条分享',
+  counts.pending?'待巡检 '+counts.pending:'',counts.scanning?'扫描中 '+counts.scanning:'',
+  counts.partial?'部分可读 '+counts.partial:'',counts.deferred?'稍后重试 '+counts.deferred:'',
+  inv.retryAt?'单条最早重试 '+stamp(inv.retryAt):'']
+ text('scanNote',m.scanning?summary.filter(Boolean).join(' · '):'巡检未运行')
  for(const key of ['kdocs','refresh','series','recommend']){
   const row=m.results[key]
   text(key+'Note',m.running===key?m.stage+'…':row?row.message+' · '+stamp(row.time):key==='recommend'&&m.picks?m.picks+' 部推荐':'')

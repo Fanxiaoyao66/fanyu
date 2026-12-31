@@ -109,15 +109,15 @@ def public(d, a, sel, added):
             continue
         for x in rows:
             x["seriesKey"] = g
-    review = [
-        dict(id=int(k) if k.isdigit() else 0, season=no, reason=r)
-        for k, no, r in a.get("review", [])
-    ]
+    from shelf_review import public as public_review
+
+    review, stats = public_review(a)
     d["discovery"] = dict(
         added=len(added),
         series=sum(len(r) > 1 for r in groups.values()),
         status=status(),
         at=a.get("at"),
         review=review,
+        reviewStats=stats,
     )
     return d

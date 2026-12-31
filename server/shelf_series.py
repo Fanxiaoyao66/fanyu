@@ -8,6 +8,7 @@ from shelf_crawl import HOME, sources as links, kind
 from shelf_episodes import season_hints, epnum
 from shelf_build import fetch_info
 import shelf_companions as extras
+import shelf_review as triage
 
 META = DATA / "anime-meta"
 sys.path.insert(0, str(Path(__file__).resolve().parent / "metadata"))
@@ -273,6 +274,8 @@ def segments(qs, owner, unit, infos):
 
 def resolve(snapshots, owners, selected):
     bg = M.archiveindex()
+    selected = triage.hydrate(selected, bg)
+    pending = collections.defaultdict(list)
     al = S.read("recent.json")
     bytm = collections.defaultdict(set)
     byal = collections.defaultdict(set)
@@ -403,18 +406,7 @@ def resolve(snapshots, owners, selected):
             hit = choose(qs, path, inner, typ, sn, y, files, al, infos, direct, owner)
             if not hit:
                 if typ != "TV" or sn and sn != season(parent):
-                    review.add(
-                        (
-                            owner,
-                            sn,
-                            {
-                                "TV": "季度待核对",
-                                "MOVIE": "剧场版待核对",
-                                "OVA": "OVA 待核对",
-                                "SPECIAL": "特别篇待核对",
-                            }[typ],
-                        )
-                    )
+                    review.add(triage.note(pending, owner, sn, code, path, typ, files))
                 continue
             k, pairs = hit
             q = qs[k]
@@ -485,7 +477,24 @@ def resolve(snapshots, owners, selected):
             and (M.short(selected[r[0]]["route"]), r[1]) in ok
         )
     }
-    return found, meta, sorted(review)
+    cleaned, partial = triage.refine(
+        review,
+        pending,
+        snapshots,
+        pools,
+        selected,
+        bg,
+        films,
+        graph,
+        found,
+        meta,
+        M,
+        S,
+        infos,
+        al,
+        epnum,
+    )
+    return found, meta, review, (cleaned, partial, selected, infos, al)
 
 
 def enrich(meta, prior):
@@ -568,7 +577,11 @@ def run():
         for u in rows:
             owners.setdefault(ref(u), k)
     inactive = load(HOME / "inactive.json") if (HOME / "inactive.json").exists() else []
-    snapshots = {code: load(p) for code in urls if (p := HOME / (code + ".json")).is_file()}
+    snapshots = {
+        code: load(p)
+        for code in urls
+        if code not in inactive and (p := HOME / (code + ".json")).is_file()
+    }
     prior = PR / "series-test.json" if "--test" in sys.argv else out
     last = load(prior) if prior.exists() else {}
     sig = hashlib.sha256(
@@ -581,6 +594,8 @@ def run():
                 datetime.date.today(),
                 Path(__file__).stat().st_mtime_ns,
                 Path(extras.__file__).stat().st_mtime_ns,
+                Path(triage.__file__).stat().st_mtime_ns,
+                Path(triage.releases.__file__).stat().st_mtime_ns,
             )
         ).encode()
     ).hexdigest()
@@ -589,7 +604,7 @@ def run():
             "--publish" in sys.argv
             and out.stat().st_mtime_ns > (PR.parent / "site/catalog.js").stat().st_mtime_ns
         )
-    found, meta, review = resolve(snapshots, owners, sel)
+    found, meta, review, evidence = resolve(snapshots, owners, sel)
     more = enrich(meta, last)
     for k, row in list(more.get("records", {}).items()):
         if (
@@ -601,11 +616,21 @@ def run():
             del found[k]
             del meta[k]
             del more["records"][k]
-            review.append(("", 0, "平台资料冲突"))
+            review.add(("", 0, "平台资料冲突"))
     for k, r in found.items():
         r["refs"] = {u: z for u, z in r["refs"].items() if u not in inactive}
+    cleaned, partial, hydrated, infos, al = evidence
+    review, summary = triage.finish(
+        review, cleaned, partial, found, hydrated, meta, M, infos, al, epnum
+    )
     result = dict(
-        signature=sig, at=int(time.time()), refs=found, selected=meta, review=review, **more
+        signature=sig,
+        at=int(time.time()),
+        refs=found,
+        selected=meta,
+        review=review,
+        **summary,
+        **more,
     )
     print(
         "inventory",

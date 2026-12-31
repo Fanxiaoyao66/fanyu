@@ -54,7 +54,7 @@ def page():
  if not j['ticket']:return dict(ticket=d['data']['stoken'])
  rows=d['data']['list']
  total=int(d['metadata']['_total'])
- if total>0 and not rows:return dict(error='network')
+ if total>0 and not rows:return dict(error='empty')
  return dict(more=j['page']*50<total,rows=[[str(i['fid']) if i['dir'] else '',str(i['file_name'])[:512],int(i.get('size') or 0)] for i in rows])
 try:
  with contextlib.redirect_stdout(sys.stderr):out=page()
@@ -101,6 +101,21 @@ def database(path):
  create table if not exists gate(id int primary key,reason text,until int,errors int);
  insert or ignore into gate values(1,'',0,0);
  """)
+    # Old workers stopped all shares on one transport failure. Preserve both the
+    # resume cursor and the last published snapshot; try the stalled page after fresh work.
+    with db:
+        cols = {r["name"] for r in db.execute("pragma table_info(links)")}
+        if "restart" not in cols:
+            db.execute("alter table links add column restart integer not null default 0")
+        if "omitted" not in cols:
+            db.execute("alter table links add column omitted integer not null default 0")
+        if db.execute("select 1 from gate where reason='network'").fetchone():
+            db.execute(
+                """update links set due=? where live and state='deferred'
+                   and tries>=3 and progress is not null""",
+                (int(time.time()),),
+            )
+            db.execute("update gate set reason='',until=0,errors=0 where reason='network'")
     return db
 
 
@@ -139,11 +154,23 @@ def import_cache(url):
     }
 
 
-def complete(db, k, folders, when):
-    write(HOME / (k + ".json"), dict(stamp=when, folders=folders))
+def complete(db, k, folders, when, omitted=0):
+    dest = HOME / (k + ".json")
+    result = dict(stamp=when, folders=folders)
+    if omitted:
+        # A missing page is not proof of deletion. Only a complete scan replaces
+        # the prior inventory; the current listing wins for names we did see.
+        if dest.exists():
+            for path, rows in read(dest)["folders"].items():
+                current = folders.setdefault(path, [])
+                names = {n for n, size in current}
+                current.extend([n, size] for n, size in rows if n not in names)
+        result.update(partial=True, omitted=omitted)
+    write(dest, result)
     db.execute(
-        "update links set state='done',stamp=?,due=?,progress=null,tries=0 where k=?",
-        (when, when + 30 * DAY, k),
+        """update links set state=?,stamp=?,due=?,progress=null,tries=0,restart=0,omitted=?
+           where k=?""",
+        ("partial" if omitted else "done", when, when + (DAY if omitted else 30 * DAY), omitted, k),
     )
 
 
@@ -177,7 +204,9 @@ def seed(db):
 
 
 def busy():
-    if any(v["stage"] in ("queued", "running") for v in read(PR / "personal.json")["jobs"].values()):
+    if any(
+        v["stage"] in ("queued", "running") for v in read(PR / "personal.json")["jobs"].values()
+    ):
         return True
     if (HOME / "pause").exists():
         return True
@@ -209,26 +238,30 @@ def budget(db, now):
     return "", 0
 
 
-def failed(db, row, d, now):
-    k = row["k"]
+def failed(db, row, d, now, page_request=False):
     reason = d["error"]
+    if reason in ("rate", "verify"):
+        delay = max(DAY, d.get("delay", 0)) if reason == "rate" else 2**32
+        db.execute("update gate set reason=?,until=?,errors=errors+1", (reason, now + delay))
+        return
     if reason in ("expired", "review"):
         db.execute(
-            "update links set state=?,due=?,stamp=?,progress=null where k=?",
-            (reason, now + 30 * DAY, now, k),
+            """update links set state=?,due=?,stamp=?,progress=null,tries=0,restart=0,omitted=0
+               where k=?""",
+            (reason, now + 30 * DAY, now, row["k"]),
         )
-        db.execute("update gate set errors=0")
         return
-    errors = db.execute("select errors from gate").fetchone()[0] + 1
-    delay = {
-        "rate": max(DAY, d.get("delay", 0)),
-        "verify": 2**32,
-        "network": 21600 if errors >= 3 else 900,
-    }.get(reason, DAY)
-    db.execute("update gate set reason=?,until=?,errors=?", (reason, now + delay, errors))
+    # The counter is consecutive failures on this page, not token acquisitions.
+    # Queued restart (1) retains the old cursor until a fresh root page succeeds.
+    # Running restart (2) prevents repeatedly replaying a healthy prefix.
+    tries = min(6, row["tries"] + 1)
+    restart = row["restart"]
+    if page_request and row["progress"] and not restart and tries >= 3:
+        restart, tries = 1, 3
+    delay = (900, 3600, 21600, DAY, 7 * DAY, 30 * DAY)[tries - 1]
     db.execute(
-        "update links set state='deferred',due=?,tries=tries+1 where k=?",
-        (now + max(3600, delay if reason != "verify" else DAY), k),
+        "update links set state='deferred',due=?,tries=?,restart=? where k=?",
+        (now + delay, tries, restart, row["k"]),
     )
 
 
@@ -243,7 +276,9 @@ def step(db, urls, key, ticket):
     if reason:
         return key, ticket, reason, until
     row = db.execute(
-        """select * from links where live and due<=? order by (progress is null), (stamp>0),priority,due,rowid limit 1""",
+        """select * from links where live and due<=? order by
+           case when state='deferred' then 1 when state='scanning' or stamp=0 then 0 else 2 end,
+           (progress is null), (stamp>0),priority,due,rowid limit 1""",
         (now,),
     ).fetchone()
     if not row:
@@ -256,25 +291,61 @@ def step(db, urls, key, ticket):
     k = row["k"]
     if k != key:
         ticket = ""
-    work = (
-        json.loads(row["progress"])
-        if row["progress"]
-        else dict(todo=[["", "", 1]], seen=[], folders={}, pages=0)
-    )
-    fid, path, page = work["todo"][0]
+    try:
+        work = (
+            json.loads(row["progress"])
+            if row["progress"] and row["restart"] != 1
+            else dict(todo=[["", "", 1]], seen=[], folders={}, pages=0)
+        )
+        fid, path, page = work["todo"][0]
+        if not (
+            isinstance(work["folders"], dict)
+            and isinstance(work["seen"], list)
+            and type(work["pages"]) is int
+            and type(page) is int
+            and page > 0
+        ):
+            raise ValueError("invalid directory cursor")
+    except (KeyError, IndexError, TypeError, ValueError):
+        # A damaged cursor must not stop every other share at startup.
+        with db:
+            failed(db, row, {"error": "network"}, now)
+            db.execute("update links set restart=1 where k=?", (k,))
+        return "", "", "scanning", now + gap
     with db:
         now = time.time()
         db.execute("delete from calls where at<=?", (now - DAY,))
         db.execute("insert into calls values(?)", (now,))
     d = request(urls[k], ticket, fid, page)
+    if (
+        not ticket
+        and not d.get("error")
+        and not (isinstance(d.get("ticket"), str) and d["ticket"].strip())
+    ):
+        d = dict(error="network")
     with db:
+        # Some directories consistently report a positive total but return no rows.
+        # Retry once at the usual interval, then advance without claiming completeness.
+        if ticket and d.get("error") == "empty":
+            if not work.get("empty_retry"):
+                work["empty_retry"] = True
+                db.execute(
+                    """update links set progress=?,state='deferred',due=?,tries=1,
+                       restart=case when restart=1 then 2 else restart end where k=?""",
+                    (dump(work), now + gap, k),
+                )
+                return k, ticket, "scanning", now + gap
+            work["omitted"] = work.get("omitted", 0) + 1
+            d = dict(rows=[], more=False)
         if d.get("error"):
-            failed(db, row, d, now)
-            pause = db.execute("select until from gate").fetchone()[0]
-            return "", "", d["error"], max(now + gap, pause)
-        db.execute("update gate set reason='',until=0" + (",errors=0" if ticket else ""))
+            failed(db, row, d, now, bool(ticket))
+            if d["error"] in ("rate", "verify"):
+                return "", "", d["error"], db.execute("select until from gate").fetchone()[0]
+            return "", "", "scanning", now + gap
+        db.execute("update gate set reason='',until=0,errors=0")
         if not ticket:
             return k, d["ticket"], "scanning", now + gap
+        work.pop("empty_retry", None)
         work["pages"] += 1
         work["todo"].pop(0)
         seen = set(work["seen"])
@@ -287,29 +358,48 @@ def step(db, urls, key, ticket):
         work["seen"] = sorted(seen)
         if d["more"]:
             work["todo"].insert(0, [fid, path, page + 1])
+        omitted = work.get("omitted", 0)
         if not work["todo"]:
-            complete(db, k, work["folders"], now)
+            complete(db, k, work["folders"], now, omitted)
             return "", "", "scanning", now + gap
         if len(seen) > 10000 or work["pages"] > 12000 or len(dump(work)) > 16000000:
             failed(db, row, {"error": "review"}, now)
-            return "", "", "review", now + gap
-        db.execute("update links set progress=?,state='scanning' where k=?", (dump(work), k))
-        # Publish positive evidence early, but never erase a completed result with a partial refresh.
-        if not row["stamp"] and work["folders"]:
+            return "", "", "scanning", now + gap
+        db.execute(
+            """update links set progress=?,state='scanning',tries=0,omitted=?,
+               restart=case when restart=1 then 2 else restart end where k=?""",
+            (dump(work), omitted, k),
+        )
+        # Never erase a completed result, or a larger partial result on replay.
+        if not row["stamp"] and not row["restart"] and not omitted and work["folders"]:
             write(HOME / (k + ".json"), dict(stamp=now, partial=True, folders=work["folders"]))
     return k, ticket, "scanning", now + gap
 
 
 def status(db, reason, until):
-    counts = dict(db.execute("select state,count(*) from links where live group by state").fetchall())
+    now = time.time()
+    counts = dict(
+        db.execute("select state,count(*) from links where live group by state").fetchall()
+    )
+    due, retry, isolated, omitted = db.execute(
+        """select min(due), min(case when state='deferred' then due end),
+           sum(state='deferred' and tries>=3), sum(omitted) from links where live"""
+    ).fetchone()
+    gate, allowed = budget(db, now)
+    if gate in ("rate", "verify", "hour", "day"):
+        reason, until = gate, allowed
     r = dict(
-        interval=limits(db, time.time())[0],
+        interval=limits(db, now)[0],
         total=sum(counts.values()),
         states=counts,
         reason=reason,
         until=until,
-        at=int(time.time()),
-        calls=db.execute("select count(*) from calls where at>?", (time.time() - DAY,)).fetchone()[0],
+        at=int(now),
+        calls=db.execute("select count(*) from calls where at>?", (now - DAY,)).fetchone()[0],
+        retryAt=int(retry or 0),
+        isolated=int(isolated or 0),
+        omitted=int(omitted or 0),
+        nextDue=int(max(due, now, allowed, until)) if due is not None else 0,
     )
     bad = [
         z[0]

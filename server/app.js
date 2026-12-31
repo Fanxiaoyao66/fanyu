@@ -650,23 +650,132 @@ const ranges=ns=>{
  }
  return out.join('、')
 }
+const discCategories=['季度','剧场版','OVA','特别篇','其他']
+const discPageSize=20
+const discView={tab:'new',query:'',category:'',reason:'',page:1}
+const discCount=n=>Number.isSafeInteger(n)&&n>0?n:0
+const discTime=t=>{
+ if(!(t>0&&t<1e10))return '待更新'
+ const s=new Date(t*1000+28800000).toISOString()
+ return s.slice(5,10).replace('-','/')+' '+s.slice(11,16)
+}
+function refreshDiscovery(){
+ const box=$('discStatus')
+ if(!box)return
+ const live=personal.inventory?.()
+ const s=live?.states?live:discovery.status||{},stats=s.states||{}
+ const count=k=>discCount(stats[k])
+ const checked=count('done')+count('expired')+count('review')+count('partial')
+ const total=discCount(s.total)||Object.values(stats).reduce((n,v)=>n+discCount(v),0)
+ const now=Date.now()/1000
+ const reason=s.reason,paused=['rate','day','hour','network','verify'].includes(reason)
+ const labels={rate:'夸克限流，全部巡检暂停',verify:'全部巡检暂停，请检查夸克登录或验证',day:'今日额度用完，全部巡检暂停',hour:'本小时额度用完，全部巡检暂停',network:'网络异常，全部巡检暂停',busy:'下载或同步优先',ready:'等待巡检',idle:'等待下次巡检',interval:'按间隔巡检',scanning:'巡检中'}
+ const next=paused?s.until:s.nextDue||(reason==='idle'?s.until:0)
+ const timing=next&&reason!=='verify'?(paused?'最早恢复巡检 ':'下次检查 ')+(next>now?discTime(next):'等待调度'):''
+ const badge=(s.at&&now-s.at>600?'上次状态 · ':'')+(labels[reason]||(!total?'暂无巡检记录':'等待下一批'))
+ const cells=[['done','已读'],['expired','失效'],['review','需核对'],['pending','待巡检'],['scanning','扫描中'],['deferred','稍后重试']]
+ const deferred=count('deferred'),isolated=Math.min(deferred,discCount(s.isolated))
+ const retry=s.retryAt>0?(s.retryAt<=now?'已到重试时间 ':'最早重试 ')+discTime(s.retryAt):'等待安排重试'
+ const notes=[]
+ if(deferred)notes.push((isolated?'连续失败 '+fmt(isolated)+' 条 · ':'')+retry)
+ if(count('partial')||s.omitted)notes.push('部分可读 '+fmt(count('partial'))+' 条 · 已跳过 '+fmt(discCount(s.omitted))+' 页目录，将重新检查')
+ if(timing)notes.push(timing)
+ const html='<div><b>已检查 '+fmt(checked)+' / '+fmt(total)+' 条分享</b><span class="'+(paused?'discPaused':'')+'">'+esc(badge)+'</span></div>'+
+  '<progress aria-label="已检查的分享" max="'+Math.max(1,total)+'" value="'+checked+'"></progress>'+
+  '<dl class="discStats">'+cells.map(([k,label])=>'<div><dt>'+label+'</dt><dd>'+fmt(count(k))+'</dd></div>').join('')+'</dl>'+
+  (notes.length?'<p class="discNotice">'+notes.map(esc).join('<br>')+'</p>':'')+
+  '<p>只读目录，不转存或下载。单条失败单独重试，不影响其他链接。</p>'+
+  '<small>巡检记录 '+discTime(s.at)+'　作品匹配 '+discTime(discovery.at)+'（UTC+8）</small>'
+ if(box.lastRender!==html){box.innerHTML=html;box.lastRender=html}
+}
+function discText(value){
+ // Only short, public explanations belong in this view.
+ return typeof value==='string'&&value.length<=160&&!/[\\/<>\x00-\x1f]|https?:|pan\.quark|token|cookie|密码|密钥|口令|提取码|[a-z0-9_-]{16,}/i.test(value)?value.trim():''
+}
+function discCase(row){
+ const reason=discText(row.reason)||'关联待核对'
+ const category=discCategories.includes(row.category)?row.category:
+  /OVA|OAD/i.test(reason)?'OVA':/剧场|电影/.test(reason)?'剧场版':/特别篇|特典/.test(reason)?'特别篇':/季度|分季|分篇/.test(reason)?'季度':'其他'
+ const detail=discText(row.detail)
+ return {x:byid.get(Number(row.id)),category,reason,detail:detail===reason?'':detail,season:discCount(row.season)}
+}
+let discCases
 function openDiscovery(){
  cur=null
- const s=personal.inventory?.()||discovery.status||{},stats=s.states||{},checked=(stats.done||0)+(stats.expired||0)+(stats.review||0)
- const progress=Math.min(100,100*checked/(s.total||1))
- const scanMode=s.interval===1?'加速巡检中 · 每秒最多 1 次':s.interval===2?'加速巡检中':'低频巡检中'
- const reasons={day:'今日额度用完',hour:'小时额度用完',busy:'等待下载或同步结束',verify:'暂停中，需核对夸克登录或验证',network:'网络异常，冷却中',rate:'访问受限，冷却中',idle:'本轮结束，等待下次巡检',ready:'等待巡检',interval:scanMode,scanning:scanMode}
- const reason=(Date.now()/1000-(s.at||0)>600?'上次记录 · ':'')+(reasons[s.reason]||'等待下一批')
- const review=discovery.review||[]
- const stamp=n=>new Date(n*1000).toLocaleString('zh-CN',{hour12:false,month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})
- const next=['rate','network','hour','day'].includes(s.reason)&&s.until>Date.now()/1000?' · 最早 '+stamp(s.until)+' 再检查':''
- const preview=(x,note)=>'<button type="button" class="newRow" data-open="'+x.id+'"><span><strong>'+esc(x.n)+'</strong><small>'+esc([x.year,seasonTitle(x),note].filter(Boolean).join('  ·  '))+'</small></span>'+icon('right')+'</button>'
- $('detail').innerHTML='<div class="about discover"><h2 id="dialogName">系列发现</h2><div class="scanhead"><div><b>'+fmt(checked)+' / '+fmt(s.total||0)+' 条分享</b><span>'+esc(reason+next)+'</span></div><progress max="100" value="'+progress+'"></progress><small>已读 '+(stats.done||0)+'　失效 '+(stats.expired||0)+'　需核对 '+(stats.review||0)+'　稍后重试 '+(stats.deferred||0)+'</small><p>巡检只读目录，不转存或下载。片源集数根据文件名识别，实际可用性以预览为准。</p><small>进度记录 '+(s.at?stamp(s.at):'待更新')+'　资料更新 '+(discovery.at?stamp(discovery.at):'待更新')+'</small></div><div class="discTabs"><button data-disctab="new" aria-pressed="true">已补录 '+discItems.length+'</button><button data-disctab="review" aria-pressed="false">待核对 '+review.length+'</button></div><div id="discNew">'+(discItems.map(x=>preview(x,x.infoOnly?'仅资料与片源':x.coverage?.length+' 集有源')).join('')||'<p>尚无新增条目</p>')+'</div><div id="discReview" hidden><p>以下内容未自动关联。点击可查看原作品，同一目录可能包含不同版本。</p>'+(review.map(r=>byid.has(r.id)?preview(byid.get(r.id),r.reason+(r.season?' · 疑似第 '+r.season+' 季':'')):'<p>'+esc(r.reason)+'</p>').join('')||'<p>暂无待核对内容</p>')+'</div></div>'
+ if(!discCases)discCases=(discovery.review||[]).map(discCase)
+ const stats=discovery.reviewStats
+ $('detail').innerHTML='<div class="about discover"><h2 id="dialogName">系列发现</h2>'+
+  '<section id="discStatus" class="scanhead" aria-label="分享巡检进度"></section>'+
+  '<div class="discTabs" role="group" aria-label="作品匹配结果"><button data-disctab="new">已补录 '+fmt(discItems.length)+'</button><button data-disctab="review">待核对 '+fmt(discCases.length)+'</button></div>'+
+  '<div id="discSummary" hidden>'+(stats?'<b>初始疑点 '+fmt(discCount(stats.raw))+'　自动排除 '+fmt(discCount(stats.filtered))+'　自动匹配 '+fmt(discCount(stats.matched))+'</b>':'')+
+  '<p>这里按作品关联计数，一条分享可有多项待核对。点击片名查看原作。</p></div>'+
+  '<div class="discTools"><label>'+icon('search')+'<input type="search" id="discQuery" maxlength="100" placeholder="搜索作品名或别名" aria-label="搜索作品名或别名"></label><select id="discReason" aria-label="按待核对原因筛选"></select></div>'+
+  '<div id="discGroups" role="group" aria-label="按作品类型筛选"></div><div id="discCount" role="status"></div>'+
+  '<div id="discNew"></div><div id="discReview" hidden></div><div id="discPages"></div></div>'
+ $('discQuery').oninput=e=>{discView.query=e.target.value;discView.page=1;drawCases()}
+ $('discReason').onchange=e=>{discView.reason=e.target.value;discView.page=1;drawCases()}
+ $('discGroups').onclick=e=>{
+  const b=e.target.closest('button')
+  if(!b)return
+  discView.category=b.dataset.category;discView.reason='';discView.page=1
+  drawCases()
+  $('discGroups').querySelector('[aria-pressed=true]')?.focus({preventScroll:true})
+ }
+ $('discPages').onclick=e=>{
+  const b=e.target.closest('button')
+  if(!b||b.disabled)return
+  discView.page=Number(b.dataset.pageNo)
+  drawCases()
+  $('discCount').scrollIntoView({block:'start'})
+  $('discCount').focus({preventScroll:true})
+ }
+ $('discCount').tabIndex=-1
+ refreshDiscovery()
+ showCases(discView.tab)
  present()
 }
 function showCases(k){
- $('discNew').hidden=k!=='new';$('discReview').hidden=k!=='review'
+ if(k!==discView.tab)Object.assign(discView,{tab:k,query:'',category:'',reason:'',page:1})
+ const reviewing=k==='review'
+ $('discNew').hidden=reviewing
+ for(const id of ['discReview','discSummary','discGroups','discReason'])$(id).hidden=!reviewing
+ $('discQuery').value=discView.query
  for(const b of $$('[data-disctab]'))b.setAttribute('aria-pressed',String(b.dataset.disctab===k))
+ drawCases()
+}
+function drawCases(){
+ const view=discView,review=view.tab==='review',q=normalize(view.query)
+ const match=x=>!q||x?.nameSearch?.includes(q)
+ let rows
+ if(review){
+  rows=discCases.filter(r=>match(r.x))
+  const categories=['',...discCategories]
+  $('discGroups').innerHTML=categories.map(c=>{
+   const n=c?rows.filter(r=>r.category===c).length:rows.length
+   return '<button data-category="'+c+'" aria-pressed="'+(view.category===c)+'">'+(c||'全部')+' '+fmt(n)+'</button>'
+  }).join('')
+  if(view.category)rows=rows.filter(r=>r.category===view.category)
+  const reasons=new Map()
+  for(const r of rows)reasons.set(r.reason,(reasons.get(r.reason)||0)+1)
+  if(view.reason&&!reasons.has(view.reason))reasons.set(view.reason,0)
+  $('discReason').innerHTML='<option value="">全部原因</option>'+[...reasons].sort((a,b)=>b[1]-a[1]).map(([r,n])=>'<option value="'+esc(r)+'">'+esc(r)+' ('+fmt(n)+')</option>').join('')
+  $('discReason').value=view.reason
+  if(view.reason)rows=rows.filter(r=>r.reason===view.reason)
+ }else rows=discItems.filter(match)
+ const pages=Math.max(1,Math.ceil(rows.length/discPageSize))
+ view.page=Math.min(pages,Math.max(1,view.page))
+ const first=(view.page-1)*discPageSize
+ $('discCount').textContent='共 '+fmt(rows.length)+(review?' 条待核对关联':' 部补录作品')+(pages>1?' · 第 '+view.page+' / '+pages+' 页':'')
+ const list=rows.slice(first,first+discPageSize).map(row=>{
+  const x=review?row.x:row
+  const note=review?[row.reason.includes(row.category)?'':row.category,row.season?'疑似第 '+row.season+' 季':'',row.reason,row.detail]:
+   [x.year,seasonTitle(x),x.infoOnly?'仅资料与片源':x.verifiedExtra?'已核对片源':x.coverage?.length?x.coverage.length+' 集有源':'片源待核对']
+  const label='<span><strong>'+esc(x?.n||'尚未确认作品')+'</strong><small>'+esc(note.filter(Boolean).join(' · '))+'</small></span>'
+  return x?'<button type="button" class="newRow" data-open="'+x.id+'">'+label+icon('right')+'</button>':'<div class="newRow">'+label+'</div>'
+ }).join('')
+ $('discNew').innerHTML=review?'':list||'<p>暂无符合条件的补录作品</p>'
+ $('discReview').innerHTML=review?list||'<p>暂无符合条件的待核对关联</p>':''
+ $('discPages').innerHTML=pages<=1?'':'<button data-page-no="'+(view.page-1)+'" '+(view.page<=1?'disabled':'')+'>上一页</button><span>'+view.page+' / '+pages+'</span><button data-page-no="'+(view.page+1)+'" '+(view.page>=pages?'disabled':'')+'>下一页</button>'
 }
 function seasons(x,refresh=false){
  const arr=bundles.get(x.seriesKey)||(x.coverage?[x]:[])
@@ -794,8 +903,8 @@ if(window.FANYU_MANAGED){
    }
   }).catch(()=>{})
 }
-const personal=window.createShelfTools({$,esc,art,icon,byid,items,render,show:open,present,toast,activity,navigate,getSection:()=>section,refreshSeries:x=>seasons(x,true)})
-if(discovery.status){
+const personal=window.createShelfTools({$,esc,art,icon,byid,items,render,show:open,present,toast,activity,navigate,getSection:()=>section,refreshDiscovery,refreshSeries:x=>seasons(x,true)})
+if(discovery.status||discItems.length||discovery.review?.length||window.FANYU_MANAGED){
  const entry=document.createElement('button');entry.id='scanEntry';entry.dataset.discover='true'
  entry.innerHTML=icon('library')+'系列发现'
  $('total').after(entry)

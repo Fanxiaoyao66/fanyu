@@ -11,7 +11,7 @@ if(!remote)try{
  if(token){key=token;history.replaceState(null,'',location.pathname+location.search)}
  else key=localStorage.getItem('fanyu.access')||''
 }catch{}
-window.createShelfTools=function({$,esc,art,icon,byid,items,render,show,present,toast,refreshSeries,activity,navigate,getSection}){
+window.createShelfTools=function({refreshDiscovery,$,esc,art,icon,byid,items,render,show,present,toast,refreshSeries,activity,navigate,getSection}){
  let state=null,panel=false,active='watched',q='',cur=null,lastError='',poll,ticket=0,sending=false
  const output={switching:'正在切换片源',current:'已是最新',nosource:'片源暂缺',partial:'部分完成',probing:'正在核对片源',saving:'夸克转存中',downloading:'正在下载',verifying:'校验文件中',extracting:'正在解压',subtitles:'正在匹配字幕',queued:'已排队',running:'正在处理',checking:'待核对入库',stored:'已下载至 NAS',owned:'已在 NAS 上',library:'已入库',expired:'分享失效或不可用',ambiguous:'未确认目标版本',conflict:'资源或目录有冲突',unavailable:'暂时无法同步',unconfirmed:'未确认下载成功',space:'NAS 可用空间不足',failed:'下载失败',cancelled:'已撤回',denied:'资源校验失败',following:'夸克追更中'}
  const pending=j=>['queued','running','checking','following','owned','stored'].includes(j?.stage)
@@ -768,6 +768,7 @@ const pageSize=36
   if($('f-watch')?.value)render(false)
   else paint()
   loadedPages()
+  if($('discStatus')&&$('dialog').open)refreshDiscovery?.()
   if(cur&&$('personal')&&$('dialog').open){profile(cur);refreshSeries?.(cur)}
  }
  function later(){
