@@ -9,6 +9,7 @@ import unicodedata
 
 import shelf_companions as extras
 import shelf_release_match as releases
+import shelf_review_ai as ai
 
 LABEL = {"TV": "季度", "OVA": "OVA", "SPECIAL": "特别篇", "MOVIE": "剧场版"}
 AUX = re.compile(
@@ -16,10 +17,21 @@ AUX = re.compile(
     r"commentary|audio[ ._-]*(?:drama|commentary)|interview|soundtrack|ost|"
     r"story[ ._-]*board|music[ ._-]*video|making[ ._-]*of|teaser|trailers?|"
     r"commercials?|promotional[ ._-]*video|promo|disc[ ._-]*menu|creditless|"
-    r"clean[ ._-]*(?:op|ed)|textless|picture[ ._-]*gallery|radio|talk[ ._-]*show)(?![a-z])"
+    r"clean[ ._-]*(?:op|ed)|textless|picture[ ._-]*gallery|radio|talk[ ._-]*show|"
+    r"op[ ._&+-]*ed|nco[peds]+|nc(?:opening|ending)|bd[ ._-]*menu|menu|"
+    r"pv|cm|mv|music[ ._-]*clip|web[ ._-]*preview|special[ ._-]*interview|"
+    r"cast[ ._-]*(?:talk|comment)|off[ ._-]*vocal|wallpapers?|scans?|staff[ ._-]*roll)(?![a-z])"
     r"|ノン(?:クレジット|テロップ)|オープニング|エンディング|インタビュー|"
     r"オーディオコメンタリー|キャストトーク|舞台挨拶|座談会|ダイジェスト映像|"
-    r"特典音[乐樂]|声优访谈|片头曲|片尾曲|片頭曲|片尾曲|无字幕片[头尾]|广播剧|廣播劇|制作花絮|製作花絮|分镜稿",
+    r"特典音[乐樂]|声优访谈|片头曲|片尾曲|片頭曲|片尾曲|无字幕片[头尾]|广播剧|廣播劇|制作花絮|製作花絮|分镜稿|"
+    r"宣[傳传]片|[预預予]告(?:片|編|篇|映像)?|特[报報]|无字片[头尾]|[片卷][头頭尾]曲|"
+    r"番[组組]宣[传伝]|番宣|[声聲][优優](?:[访訪][谈談]|[见見]面会)|制作秘[话話]|製作秘話|"
+    r"特典[图圖]片|[设設]定[资資]料集|アフレコ|メイキング|ロケハン|コメンタリー|"
+    r"メニュー|プロモーション(?:映像|ビデオ)|スタッフトーク|イベント映像|"
+    r"(?<![a-z])(?:tv[ ._-]*spots?|menu[ ._-]*(?:ova|oad)|voice[ ._-]*drama)(?![a-z])|"
+    r"(?:^|\[)IV\d{2}(?:\]|$)|ミュージック(?:ビデオ|クリップ)|リリックビデオ|イラストギャラリー|"
+    r"(?<![a-z])(?:behind.the.scenes?|eye[._ -]*catch|mini[._ -]*live|live[ ._-]*shooting|"
+    r"nc(?:op|ed)v\d+|nc[._ -]*(?:ver|avant|[ab].part)|non[ ._-]*telop|lyric[ ._-]*video)(?![a-z])",
     re.I,
 )
 REAL = re.compile(
@@ -34,6 +46,77 @@ PACK = re.compile(
 )
 END = re.compile(r"(?i)(?:[\s\[#_-]|^)(\d{1,3})[\s._\]-]*(?:end|fin|完结|完結)(?![a-z])")
 YEAR = re.compile(r"(?<!\d)((?:19|20)\d\d)(?!\d|[px])", re.I)
+_SIDE = re.compile(
+    r"(?<![a-z])(?:sps?|ovas?|oads?|oavs?|odas?|specials?|extras?|movies?|films?|gaiden|"
+    r"gekijou?ban|mini[ ._-]*gekijou?|eiga|unaired|side[ ._-]*story)(?![a-z])|剧场|劇場|映画|电影|電影|"
+    r"特典|番外|未公开|未公開|未[播放]|外[传傳伝]|特[别別][篇編编]|小[剧劇][场場]|[总總]集|短篇",
+    re.I,
+)
+_TV_DIR = re.compile(
+    r"(?<![a-z])(?:tv|tvseries|season[ ._-]*[1-9]\d?|s0*[1-9]\d?)(?![a-z])|"
+    r"第[零一二三四五六七八九十百\d]+[季期]|正片|本編|正篇",
+    re.I,
+)
+_TV_FILE = re.compile(r"(?i)(?<![a-z])s0*([1-9]\d?)e0*(\d{1,3})(?!\d)")
+_SPECIAL_SONG = re.compile(
+    r"(?i)(?:^|\[)special[ ._-]+(?:theme[ ._-]+song|ed|op|ending|opening)(?:\]|$)"
+)
+_RELEASE_TAG = re.compile(
+    r"(?i)(?<![a-z0-9])(?:dvd(?:rip)?|mp4|mkv|cn|sub(?:titles?)?|atmos|"
+    r"hdr10\+?|ddp?(?:[257]\.[01])?|dts[.-]?hd|truehd|(?:aac|flac)[257]\.[01]|"
+    r"(?:sup|ass|aac|flac|srt|pgs)(?:x\d+)?|[257]\.1ch|[23]d|hd|sdr|thd|uhdrip|chap|"
+    r"\d[a-z]?aac|ma10p|amzn|full.hd|main10p|bd1080p|804p|[a-z]?hdr)(?![a-z0-9])|"
+    r"日本語字幕|中日字幕|简繁字幕|(?:^|[\[ _])字幕(?=$|[\] _])"
+)
+_NUM_RANGE = re.compile(r"(?<!\d)(\d{1,3})\s*[-~～–至]\s*(\d{1,3})(?!\d)")
+_EP = re.compile(
+    r"(?i)(?:^|[\s\[【(_#.-])(?:ep?(?:isode)?[ ._-]*)?(\d{1,3})(?:v[1-9])?"
+    r"(?=$|[\s\]】)[(_#.-])|第\s*(\d{1,3})\s*[话話集]"
+)
+
+
+def _number(text, original, epnum):
+    n = epnum(original)
+    if n:
+        return n
+    if m := _TV_FILE.search(text):
+        return int(m[2])
+    reduced = releases._TECH.sub(" ", text)
+    nums = [int(a or b) for a, b in _EP.findall(reduced)]
+    return nums[0] if len(nums) == 1 and 0 < nums[0] < 480 else None
+
+
+def _mixed_tv(path):
+    """Find the nearest explicit TV run. Never inherit a mixed parent into an OVA folder."""
+    for part in reversed(unicodedata.normalize("NFKC", path).split("/")):
+        side = _SIDE.search(part)
+        marker = _TV_DIR.search(part)
+        # The range before "+ SP" is the normal run. "OVA 01-03" puts the
+        # range after the marker and therefore cannot satisfy this rule.
+        if side and (
+            span := re.search(
+                r"(?i)(?:(?<!\d)(\d{1,3})\s*[-~～–至]\s*(\d{1,3})|全(\d{1,3})[话話集])\s*(?:fin|end|完)?\s*[+＋&]\s*$",
+                part[: side.start()],
+            )
+        ):
+            start, end = int(span[1] or 1), int(span[2] or span[3])
+            if 0 < start <= end:
+                return start, end
+        if side and not marker:
+            return None
+        if marker:
+            if side and (side.start() < marker.start() or _NUM_RANGE.search(part[side.end() :])):
+                return None
+            zone = part[: side.start()] if side else part
+            span = _NUM_RANGE.search(zone)
+            if span:
+                start, end = map(int, span.groups())
+                if start <= end:
+                    return start, end
+            return 1, 3000
+    return None
+
+
 NOTE = {
     "身份待核对": "原作缺少唯一的平台身份",
     "平台编号待核对": "平台编号不完整，或作品类型与编号不一致",
@@ -72,19 +155,23 @@ def clean_units(rows, epnum):
         if typ == "TV":
             yield code, path, typ, files
             continue
-        folder = path.rsplit("/", 1)[-1]
+        span = _mixed_tv(path)
         plain = []
         keep = []
         for name, size in files:
             text = unicodedata.normalize("NFKC", name.rsplit(".", 1)[0])
-            if AUX.search(text) and not REAL.search(text):
+            protected = REAL.search(text) or _SIDE.search(text)
+            other = _SPECIAL_SONG.sub(" ", text)
+            if other != text and not (REAL.search(other) or _SIDE.search(other)):
+                continue
+            if AUX.search(text) and not protected:
                 continue
             no = None
-            if not REAL.search(text) and not extras.MOVIE.search(text):
-                no = epnum(name)
+            if not protected and extras.VIDEO.search(name):
+                no = _number(text, name, epnum)
                 if not no and (tail := END.search(text)):
                     no = int(tail[1])
-            if no:
+            if no and span and span[0] <= no <= span[1]:
                 plain.append((no, name, size))
             else:
                 keep.append((name, size))
@@ -92,10 +179,10 @@ def clean_units(rows, epnum):
         regular = (
             len(nums) >= 3
             and nums[-1] - nums[0] + 1 == len(nums)
-            and not SIDE_DIR.fullmatch(folder.strip("[]【】 _-"))
-            and (PACK.search(folder) or not REAL.search(folder))
-            and not re.search(
-                r"(?i)(?:sp|ova|oad|specials?|movies?|番外|特典)[ \[._-]*0*1\s*[-~～]", folder
+            and (
+                nums[0] == span[0]
+                or (span[1] < 3000 and nums[-1] == span[1])
+                or all(_TV_FILE.search(n) for _, n, _ in plain)
             )
         )
         if not regular:
@@ -111,8 +198,30 @@ def already_known(q, typ, name, path, norm, al, infos):
         return False
     if typ == "MOVIE" and not re.fullmatch(r"movie/[1-9]\d*", q["route"]):
         return False
-    if typ == "MOVIE" and (extras.OVA.search(name) or extras.SPECIAL.search(name)):
+    if typ == "MOVIE" and (
+        extras.OVA.search(name) or extras.SPECIAL.search(name) or _TV_FILE.search(name)
+    ):
         return False
+    if any(s in name for s in ("未放送", "未播", "未公開", "未公开")):
+        return False
+    if typ != "MOVIE":
+        if infos.get(q.get("al"), {}).get("episodes") != 1:
+            return False
+        if extras.MOVIE.search(name) or _TV_FILE.search(name):
+            return False
+        if not (
+            extras.OVA.search(name)
+            or extras.SPECIAL.search(name)
+            or (
+                extras.OVA.search(path.rsplit("/", 1)[-1])
+                and typ == "OVA"
+                and not extras.MULTI.search(path.rsplit("/", 1)[-1])
+            )
+        ):
+            return False
+        if sn := extras.S00.search(name):
+            if not q["route"].endswith("/season/0/episode/" + str(int(sn[1]))):
+                return False
 
     def canon(v):
         return norm(releases._FORMAT.sub(" ", unicodedata.normalize("NFKC", v)))
@@ -124,6 +233,9 @@ def already_known(q, typ, name, path, norm, al, infos):
     if not aliases:
         return False
     for label in releases._file_words(name):
+        label = _RELEASE_TAG.sub(" ", label)
+        if typ == "MOVIE":
+            label = label.replace("[全集]", "")
         label = re.sub(r"(?i)\bmain(?:\s+movie)?\b|(?:^|[\s._\[])v[2-9](?=\W|$)", " ", label)
         dates = YEAR.findall(label)
         if dates and any(d != (q.get("date") or "")[:4] for d in dates):
@@ -133,11 +245,13 @@ def already_known(q, typ, name, path, norm, al, infos):
             word.startswith(a) and word[len(a) :] in aliases for a in aliases
         ):
             return True
+        leaf = path.rsplit("/", 1)[-1]
         if (
             typ == "MOVIE"
             and not word
-            and not extras.MULTI.search(path.rsplit("/", 1)[-1])
-            and any(a in canon(path.rsplit("/", 1)[-1]) for a in aliases)
+            and not extras.MULTI.search(leaf)
+            and not any(y != (q.get("date") or "")[:4] for y in YEAR.findall(leaf))
+            and canon(leaf) in aliases
         ):
             return True
     return False
@@ -163,11 +277,62 @@ def known_season(parent, sn, files, works, infos, al, epnum, norm):
         return False
     q = choices[0]
     count = infos.get(q["al"], {}).get("episodes")
-    if not count or count < 2 or {epnum(n) for n, z in files} != set(range(1, count + 1)):
+    if not count or count < 2 or not files:
         return False
-    names = {norm(t) for t in [q.get("cn"), q.get("jp"), *q.get("alias", [])] if t}
+    if any(not extras.VIDEO.search(n) or REAL.search(n) or _SIDE.search(n) for n, _ in files):
+        return False
+    nums = {_number(n.rsplit(".", 1)[0], n, epnum) for n, _ in files}
+    prior = []
+    if nums != set(range(1, count + 1)):
+        if not 2 <= sn <= 99:
+            return False
+        offset = 0
+        for season in range(1, sn):
+            prefix = root + "/season/" + str(season)
+            choices = []
+            for earlier in works.values():
+                r = earlier.get("route") or ""
+                if r.startswith(prefix + "/episode/"):
+                    return False
+                if r == prefix or (season == 1 and r == root and (earlier.get("sn") or 1) == 1):
+                    if al.get(str(earlier.get("al")), {}).get("fmt") in (
+                        "TV",
+                        "TV_SHORT",
+                        "ONA",
+                        "WEB",
+                    ):
+                        choices.append(earlier)
+            if len(choices) != 1:
+                return False
+            length = infos.get(choices[0]["al"], {}).get("episodes")
+            if not length:
+                return False
+            offset += length
+            prior.extend(releases._titles(choices[0]))
+        if nums != set(range(offset + 1, offset + count + 1)):
+            return False
+    labels = releases._titles(q) + list((infos[q["al"]].get("title") or {}).values()) + prior
+    names = {norm(t) for t in labels if t}
     names = {t for t in names if releases._strong(t)}
-    return bool(names) and all(any(t in norm(n) for t in names) for n, z in files)
+    for n, _ in files:
+        if any(int(season) != sn for season, _ in _TV_FILE.findall(n)):
+            return False
+
+        def matches(word):
+            reduced = _TV_FILE.sub(" ", word)
+            if reduced == word:
+                reduced = END.sub(" ", word)
+            if reduced == word:
+                tokens = list(_EP.finditer(word))
+                if not tokens:
+                    return False
+                tail = tokens[-1]
+                reduced = word[: tail.start()] + " " + word[tail.end() :]
+            return norm(reduced) in names
+
+        if not any(matches(s) for s in releases._file_words(n)):
+            return False
+    return True
 
 
 def explain(key, rows, partial=False):
@@ -232,7 +397,7 @@ def refine(
         k for k in review if any(snapshots[c].get("partial") for c, *_ in pending.get(k, []))
     }
     releases.attach(
-        {k: rows for k, rows in cleaned.items() if rows and k not in partial},
+        {k: rows for k, rows in cleaned.items() if rows and k not in partial and k[2] not in NOTE},
         pools,
         selected,
         bg,
@@ -246,12 +411,13 @@ def refine(
     return cleaned, partial
 
 
-def finish(review, cleaned, partial, found, selected, meta, M, infos, al, epnum):
+def finish(review, cleaned, partial, found, selected, meta, M, infos, al, epnum, options=None):
     proofs = {(c, f) for r in found.values() for c, z in r["refs"].items() for f in z["files"]}
     totals = dict(raw=len(review), filtered=0, matched=0)
     details = []
     remaining = []
     works = {**selected, **meta}
+    groups = {}
     for key in sorted(review):
         owner, sn, reason = key
         rows = cleaned.get(key)
@@ -261,7 +427,7 @@ def finish(review, cleaned, partial, found, selected, meta, M, infos, al, epnum)
         parent = selected.get(owner, {})
         rest = []
         for code, path, typ, files in rows or []:
-            if key not in partial:
+            if key not in partial and reason not in NOTE:
                 if typ == "TV" and known_season(parent, sn, files, works, infos, al, epnum, M.norm):
                     continue
                 files = [
@@ -277,6 +443,11 @@ def finish(review, cleaned, partial, found, selected, meta, M, infos, al, epnum)
             continue
         remaining.append(key)
         details.append(explain(key, rest, key in partial))
+        if rest and key not in partial:
+            groups[key] = rest
+    if options is not None:
+        totals.update(ai.assist(remaining, details, groups, options, M.norm, works))
+        totals["matched"] += totals["aiResolved"]
     return remaining, dict(reviewStats=totals, reviewDetails=details)
 
 
@@ -292,9 +463,20 @@ def public(a):
                 reason=extra.get("cause", reason),
                 category=extra.get("category", ""),
                 detail=extra.get("detail", ""),
+                aiNote=extra.get("aiNote", ""),
+                suggestions=[
+                    {k: x[k] for k in ("title", "year", "type", "level", "basis")}
+                    for x in extra.get("suggestions", [])[:3]
+                    if ai.public_title(x.get("title"))
+                ],
             )
         )
     stats = a.get("reviewStats", {})
     matched = int(stats.get("matched", 0))
     filtered = int(stats.get("filtered", 0))
-    return rows, dict(raw=len(rows) + matched + filtered, matched=matched, filtered=filtered)
+    return rows, dict(
+        raw=len(rows) + matched + filtered,
+        matched=matched,
+        filtered=filtered,
+        **{k: int(stats[k]) for k in ("aiChecked", "aiSuggested", "aiResolved") if k in stats},
+    )

@@ -34,6 +34,8 @@ After a full metadata refresh and a read-only share scan, run **识别系列** t
 
 **系列发现** shows partial scans and retry times. The scanner moves past a failed share and retries it separately. It checks for ordinary episodes in mixed folders, credit sequences and titles already in the catalog. Search unresolved entries by title and filter by category or reason.
 
+Open the **待核对** tab on a title to inspect unresolved releases in that series. Local BGE compares release names with catalog titles and aliases. The review list explains the evidence and can group entries by original work. Suggestions cannot start a download.
+
 ## Library and playback
 
 After connecting Jellyfin, open **我的片库** to browse movies and series in a full-page grid or list. Search and sort your library, then click a cover to resume playback. The home carousel selects up to ten titles each day using favorites, recent visits, viewing activity and tags.

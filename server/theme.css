@@ -400,6 +400,11 @@ button.markBtn:hover{border-color:var(--accent)}
 #discGroups button,#discPages button{font-size:13px;line-height:1.5;border-radius:8px;color:var(--dim);padding:7px 10px}
 #discGroups button[aria-pressed=true]{color:var(--main);background:var(--tint);font-weight:650}
 #discGroups button:hover,#discPages button:enabled:hover,.discover button.newRow:hover{background:var(--subtle)}
+.discLayout{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;margin:12px 0 8px}
+.discLayout #discCount{margin:0;flex:1 1 210px}
+#discMode{display:flex;gap:3px;padding:3px;background:var(--subtle);border-radius:10px}
+#discMode button{font-size:13px;border-radius:8px;padding:7px 12px;color:var(--dim)}
+#discMode button[aria-pressed=true]{background:var(--paper);color:var(--main);font-weight:650;box-shadow:0 1px 2px #0001}
 #discCount{margin:12px 0 6px;color:var(--dim);font-size:13px;line-height:1.6;scroll-margin-top:22px}
 .discover .newRow{padding:13px 4px}
 .discover .newRow span{min-width:0;gap:4px}
@@ -409,6 +414,55 @@ button.markBtn:hover{border-color:var(--accent)}
 #discPages:not(:empty){margin-top:12px}
 #discPages button{border:1px solid var(--line);color:var(--fg);padding:8px 14px}
 #discPages button:disabled{opacity:.45;cursor:default}
+/* Unconfirmed associations have separate, read-only controls. */
+.reviewTip{display:flex;justify-content:flex-start;gap:10px;min-width:0;width:100%;margin:16px 0 0;padding:11px 14px;border-radius:12px;background:var(--subtle);color:var(--dim);text-align:left;font-size:13px}
+.reviewTip b{color:var(--main);font-weight:650;flex:none}
+.reviewTip span{overflow-wrap:anywhere;line-height:1.5}
+.reviewTip svg{width:16px;height:16px;margin-left:auto;flex:none}
+.reviewTip:hover{background:var(--tint);color:var(--main)}
+.tabline.withReview{padding-right:42px}
+.tabline.withReview button{display:block;white-space:nowrap}
+.profile:has(+ .reviewTip):before,.profile:has(+ .reviewTip)>.glow{left:calc(-1 * var(--px));right:calc(-1 * var(--px));width:auto}
+.profile:has(+ .reviewTip)>.glow{width:calc(100% + 2 * var(--px))}
+#detail:has(.reviewPanel) .reviewTip,#detail:has(.reviewPanel) #seriesBox{display:none}
+.reviewPanel{overflow-wrap:anywhere;text-align:left}
+.reviewTitle{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:15px;line-height:1.5}
+.reviewTitle .textbtn{font-size:13px;gap:5px;padding:5px 0}
+.reviewTitle .textbtn svg{height:15px;width:15px}
+.reviewTitle small{color:var(--warn);font-size:12px;flex:none}
+.reviewGroup{border-top:1px solid var(--line);padding:18px 0 2px;margin-top:14px}
+.reviewPanel p,#discReview .pendingTitles p{font-size:13px;line-height:1.65;color:var(--dim);margin:6px 0}
+.reviewPanel .reviewAI{color:var(--main)}
+.reviewGroup ul{padding:0;margin:5px 0 0;list-style:none;background:var(--subtle);border-radius:12px}
+.reviewGroup li{font-size:13px;line-height:1.65;padding:11px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:3px 10px}
+.reviewGroup li+li{border-top:1px solid var(--line)}
+.reviewGroup strong{font-size:14px;color:var(--fg);font-weight:650}
+.reviewGroup li div{grid-column:1/-1}
+.reviewGroup li small{font-size:12px;color:var(--dim)}
+.reviewLabel{display:block;font-size:13px;margin:12px 0 7px;font-weight:600}
+#discReview .discHint{display:block;line-height:1.6;font-size:14px;font-weight:550;color:var(--main)}
+#discSummary b{display:block}
+.discTools select{width:26%}
+.pendingTitles{padding:0 4px 12px}
+.pendingTitles summary{font-size:14px}
+.pendingTitles ol{margin:8px 0;padding-left:22px;columns:2;column-gap:26px}
+.pendingTitles li{break-inside:avoid;padding:2px 0}
+@media(max-width:660px){
+ .discTools:has(#discAI:not([hidden])){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .discTools label{grid-column:1/-1}
+ .discTools select{width:100%;padding:0 8px;font-size:13px}
+ .pendingTitles ol{columns:1}
+ .reviewGroup li{grid-template-columns:minmax(0,1fr);padding:10px 12px;gap:2px}
+ .reviewTitle{font-size:14px}
+ .reviewTip{padding:10px;font-size:12px;gap:6px}
+ #detail .tabline.withReview{justify-content:space-between;gap:5px;padding-right:32px}
+ #detail .tabline.withReview button{font-size:13px}
+}
+@media(max-width:410px){
+ #detail .tabline.withReview button{font-size:12px}
+ #detail .tabline.withReview{padding-right:28px;gap:4px}
+ #detail .tabline.withReview .tabLong{display:none}
+}
 @media(max-width:600px){
  .discover .scanhead{padding:13px 14px}
  .discover .scanhead b{font-size:16px}

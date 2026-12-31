@@ -454,7 +454,7 @@ const editing=new Set(),drafts=new Map(),inspected=new Set()
   if(!el){el=document.createElement('div');el.id='personal';document.querySelector('.profile').after(el)}
   if(!x.seriesKey&&!x.discovered&&state?.downloads&&key&&!state.error&&item(x.id)?.missing?.length&&!state.blocked[x.id]&&!state.preview?.[x.id]&&!inspected.has(x.id)){
    inspected.add(x.id)
-   setTimeout(()=>{if(cur?.id===x.id&&$('dialog').open&&!sending&&!taps.size)run('preview',{id:String(x.id),...settings(x.id)})},120)
+   setTimeout(()=>{if(!el.hidden&&cur?.id===x.id&&$('dialog').open&&!sending&&!taps.size)run('preview',{id:String(x.id),...settings(x.id)})},120)
   }
   if(!el.contains(document.activeElement)||!document.activeElement.matches('[data-pref],[data-source-input]')){
    const old=el.querySelector('.epGrid')?.scrollTop||0

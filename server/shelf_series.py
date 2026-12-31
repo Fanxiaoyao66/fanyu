@@ -305,12 +305,15 @@ def resolve(snapshots, owners, selected):
         },
     )
     films = {}
+    advisory = {}
     wanted = {q.get("al") for q in selected.values()}
     cur = con.execute("select id,payload from public.anilist_catalog")
     while rows := cur.fetchmany(128):
         for code, blob in rows:
-            if al.get(str(code), {}).get("fmt") in extras.TYPES:
-                extras.capture(films, json.loads(blob))
+            if al.get(str(code), {}).get("fmt") in triage.ai.SIDE:
+                payload = json.loads(blob)
+                triage.ai.capture(advisory, payload)
+                extras.capture(films, payload)
             if int(code) not in wanted:
                 continue
             for edge in (json.loads(blob).get("relations") or {}).get("edges", []):
@@ -391,6 +394,10 @@ def resolve(snapshots, owners, selected):
         if M.norm.cache_info().currsize > 85000:
             M.norm.cache_clear()
         for path, inner, typ, sn, y, files in units(snapshots[code]):
+            if snapshots[code].get("partial"):
+                if typ != "TV" or sn and sn != season(parent):
+                    review.add(triage.note(pending, owner, sn, code, path, typ, files))
+                continue
             split = segments(qs, owner, (path, inner, typ, sn, y, files), infos)
             if split:
                 for key, pairs in split:
@@ -421,6 +428,7 @@ def resolve(snapshots, owners, selected):
                     or typ == "MOVIE"
                     and not route.startswith("movie/")
                 ):
+                    pending[(owner, sn, "平台编号待核对")].append((code, path, typ, files))
                     review.add((owner, sn, "平台编号待核对"))
                     continue
                 if typ == "TV" and (
@@ -428,6 +436,7 @@ def resolve(snapshots, owners, selected):
                     or season(q) > 1
                     and "/season/" not in route
                 ):
+                    pending[(owner, sn, "分季编号待核对")].append((code, path, typ, files))
                     review.add((owner, sn, "分季编号待核对"))
                     continue
                 if typ == "TV" and any(
@@ -436,6 +445,7 @@ def resolve(snapshots, owners, selected):
                     and v.get("route") == route
                     for v in selected.values()
                 ):
+                    pending[(owner, sn, "分篇待核对")].append((code, path, typ, files))
                     review.add((owner, sn, "分篇待核对"))
                     continue
                 meta[k] = q
@@ -446,7 +456,19 @@ def resolve(snapshots, owners, selected):
             for no, (name, z) in pairs:
                 rec["files"][filekey(path, name, z)] = no
             rec["eps"] = sorted(set(rec["files"].values()))
-    extras.attach(snapshots, pools, selected, bg, films, graph, found, meta, review, M, S)
+    extras.attach(
+        snapshots,
+        {c: p for c, p in pools.items() if not snapshots[c].get("partial")},
+        selected,
+        bg,
+        films,
+        graph,
+        found,
+        meta,
+        review,
+        M,
+        S,
+    )
     # Refuse duplicate external identities across different releases.
     duplicates = collections.Counter(v["al"] for v in meta.values())
     for k, q in list(meta.items()):
@@ -494,7 +516,10 @@ def resolve(snapshots, owners, selected):
         al,
         epnum,
     )
-    return found, meta, review, (cleaned, partial, selected, infos, al)
+    suggestions = triage.ai.context(
+        review, pending, selected, bg, al, infos, pools, graph, advisory
+    )
+    return found, meta, review, (cleaned, partial, selected, infos, al, suggestions)
 
 
 def enrich(meta, prior):
@@ -595,6 +620,7 @@ def run():
                 Path(__file__).stat().st_mtime_ns,
                 Path(extras.__file__).stat().st_mtime_ns,
                 Path(triage.__file__).stat().st_mtime_ns,
+                Path(triage.ai.__file__).stat().st_mtime_ns,
                 Path(triage.releases.__file__).stat().st_mtime_ns,
             )
         ).encode()
@@ -619,9 +645,9 @@ def run():
             review.add(("", 0, "平台资料冲突"))
     for k, r in found.items():
         r["refs"] = {u: z for u, z in r["refs"].items() if u not in inactive}
-    cleaned, partial, hydrated, infos, al = evidence
+    cleaned, partial, hydrated, infos, al, options = evidence
     review, summary = triage.finish(
-        review, cleaned, partial, found, hydrated, meta, M, infos, al, epnum
+        review, cleaned, partial, found, hydrated, meta, M, infos, al, epnum, options
     )
     result = dict(
         signature=sig,
