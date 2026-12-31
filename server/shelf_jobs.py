@@ -133,6 +133,9 @@ def target(x):
         raise ValueError("本机未启用下载")
     if x.get("auditOnly"):
         return audit_target(x)
+    if x.get("segment"):
+        from shelf_segments import require_proof
+        require_proof(x)
     if x.get("infoOnly"):
         raise ValueError("分篇或特别篇，仅展示资料和片源")
     if not x["candidates"]:
@@ -175,6 +178,7 @@ def target(x):
     if (
         not movie
         and not special
+        and not x.get("segment")
         and x["first"] > 1
         and x["sourceSn"] < 2
         and re.search("部分|篇|半|Part|part", x["n"])
@@ -195,7 +199,8 @@ def target(x):
     else:
         season = x["season"]
         try:
-            requested_season(x["candidates"][0]["name"], season)
+            if not x.get("segment"):
+                requested_season(x["candidates"][0]["name"], season)
         except ValueError:
             raise ValueError("资源标题与季号有冲突")
         name = canonical_name(x["candidates"][0]["name"], link, TV)

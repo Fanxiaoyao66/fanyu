@@ -47,6 +47,10 @@ def layout(x, l):
     if sn is None:
         return link, name, None, 0, None
     actual = l.get("folder", "")
+    sibling = x.get("siblingFolder")
+    if x.get("segment") and not actual and sibling and not (TV/name).exists():
+        if (TV/sibling/("Season %02d" % sn)).is_dir():
+            name = sibling
     if isolated(x) and (
         (actual and actual != name) or l.get("season", sn) != sn or l.get("offset", 0) != 0
     ):
@@ -72,6 +76,10 @@ def layout(x, l):
     offset = int(l.get("offset", 0))
     if isolated(x):
         offset = 0
+    elif x.get("segment"):
+        offset = x["first"] - 1
+        if destsn != x["sn"] or l.get("offset", offset) != offset or l.get("mixed"):
+            raise ValueError("分篇季集编号与媒体库冲突")
     elif sn == 0:
         offset = x["first"] - 1
         if l.get("offset", offset) != offset:
@@ -84,7 +92,7 @@ def layout(x, l):
 def missing(x, l):
     if x["movie"]:
         return []
-    total = int(l.get("planned") or x.get("ep") or 0)
+    total = int(x.get("ep") or 0) if x.get("segment") else int(l.get("planned") or x.get("ep") or 0)
     have = {v[0] for v in l.get("episodes", [])} | set(l.get("disk", []))
     if isolated(x):
         return sorted(set(selected_episodes(x)) - have)
@@ -97,6 +105,8 @@ def enrich(idx, view):
         if k not in idx or l.get("movie"):
             continue
         x = idx[k]
+        if x.get("segment"):
+            l["planned"] = x["ep"]
         try:
             _, _, sn, off, p = layout(x, l)
             if isolated(x):
@@ -161,7 +171,7 @@ def _release_units(units):
 
 
 def candidates(x, probe, quality="auto", group="", pin="", extra=False):
-    if x.get("auditOnly"):
+    if x.get("auditOnly") or x.get("segment"):
         return {}
     if not probe.get("scan_complete") or probe.get("error"):
         raise ValueError("无法完整读取分享")

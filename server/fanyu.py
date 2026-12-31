@@ -189,6 +189,10 @@ def initialize():
         if overlay.exists() and not read(overlay).get("starter"):
             raise RuntimeError("Build the full catalog with server/shelf_build.py first.")
         catalog_page()
+    elif (PR / "series.json").is_file():
+        from shelf_segments import refresh
+
+        refresh()
 
 
 def create_login():

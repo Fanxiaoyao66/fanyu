@@ -106,6 +106,11 @@ def catalog():
         absolute = sorted({1} | boundaries[tid] | {r["first"] for r in rows if r["sn"] == 1})
         for x in rows:
             x["season"] = x["sourceSn"] or x["sn"]
+            if x.get("segment"):
+                x["season"] = x["sourceSn"] = x["sn"]
+                if x.get("ep"):
+                    x["end"] = x["first"] + x["ep"] - 1
+                continue
             if x["sn"] == 1:
                 nxt = next((a for a in absolute if a > x["first"]), 0)
                 if nxt:
@@ -116,6 +121,11 @@ def catalog():
                 x["season"] = x["sn"]
     if "472741" in idx and not isolated(idx["472741"]):
         idx["472741"]["season"] = 3
+    if any(x.get("segment") for x in idx.values()):
+        from shelf_segments import bind_folders
+        p = PR / "library.json"
+        if p.is_file():
+            bind_folders(idx, read(p).get("library", {}))
     return idx
 
 
@@ -229,13 +239,25 @@ def mapped(idx, movies, series, episodes, player=None):
             k = "m" + hashlib.sha256(v["Id"].encode()).hexdigest()[:18]
         save(k, dict(done=done, start=start, day=day, count=int(done), total=1, movie=True))
         extra.append(dict(key=k, n=name, year=year))
+    series_folders = {show["Id"]: Path(show.get("Path") or "").name for show in series}
+    episode_roots = collections.defaultdict(set)
+    def episode_root(row):
+        folder = Path(row.get("Path") or "").parent
+        if re.fullmatch(r"(?i)Season[ ._-]*[0-9]+",folder.name):
+            return folder.parent.name
+        return ""
     for v in episodes:
         sn, no = v.get("ParentIndexNumber"), v.get("IndexNumber")
         if sn is None or sn < 0 or not no or no < 1 or v.get("IsVirtualItem"):
             continue
         group = eps[v.get("SeriesId"), sn]
         done, start, day = user(v)
+        origin = episode_root(v)
+        expected_folder = series_folders.get(v.get("SeriesId"),"")
+        if origin and origin != expected_folder and (re.search(r"\[Fanyu-[a-f0-9]{16}\]$", origin) or expected_folder in manual):
+            continue
         for n in range(no, min(no + 25, max(no, v.get("IndexNumberEnd") or no) + 1)):
+            if origin: episode_roots[v.get("SeriesId"),sn,n].add(origin)
             if player is not None:
                 addr = (v.get("SeriesId"), sn, n)
                 candidate = link(v, n, sn)
@@ -276,15 +298,15 @@ def mapped(idx, movies, series, episodes, player=None):
                 and not re.search(r"/episode/1$", x["ids"][3] or "")
             ):
                 continue
-            if sn == 1 and first > 1 and x["season"] > 1 and eps.get((sid, x["season"])):
+            if not x.get("segment") and sn == 1 and first > 1 and x["season"] > 1 and eps.get((sid, x["season"])):
                 if any(o["sn"] == x["season"] and o["id"] != x["id"] for _, o in candidates):
                     continue
                 sn = x["season"]
                 first = 1
                 last = None
-            if sn == 1 and first == 1 and x["sourceSn"] > 1:
+            if not x.get("segment") and sn == 1 and first == 1 and x["sourceSn"] > 1:
                 sn = x["sourceSn"]
-            if x.get("discovered") and x.get("ep") and sn > 0:
+            if (x.get("segment") or x.get("discovered")) and x.get("ep") and sn > 0:
                 last = min(last or 100000, first + x["ep"] - 1)
             if first > 1 or sn == 0:
                 last = min(last or 100000, first + (x["ep"] or (1 if sn == 0 else 10000)) - 1)
@@ -339,6 +361,14 @@ def mapped(idx, movies, series, episodes, player=None):
                 for n in sorted(rows)
             ]
             folder = Path((v.get("Path") or "").rstrip("/")).name
+            if x.get("segment"):
+                roots = {root for n in rows for root in episode_roots.get((sid,sn,n),())}
+                if len(roots)==1:
+                    folder = next(iter(roots))
+                if len(roots)>1 or re.search(r"\[Fanyu-[a-f0-9]{16}\]$", folder):
+                    ambiguous = True
+                if k in data and data[k].get("folder") != folder:
+                    data[k]["mixed"] = ambiguous = True
             save(
                 k,
                 dict(

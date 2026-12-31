@@ -134,7 +134,7 @@ def verified_probe(x, url, d):
     return dict(d, folders=folders)
 
 
-def verified_videos(d, proof, quality, group, episodes=(1,), manual=False):
+def verified_videos(d, proof, quality, group, episodes=(1,), manual=False, *, segment=False):
     """Bind exact files only. Archives require an explicit file binding."""
     if not proof or not d.get("scan_complete") or d.get("error"):
         return {}
@@ -146,7 +146,10 @@ def verified_videos(d, proof, quality, group, episodes=(1,), manual=False):
             continue
         for v in f["files"]:
             title, size = v["name"], v.get("size", 0)
-            video = v["kind"] == "video" and re.search(r"\.(mkv|mp4|avi|mov|m4v|ts)\Z", title, re.I)
+            video = v["kind"] == "video" and (
+                re.search(r"\.(mkv|mp4|avi|mov|m4v|ts)\Z", title, re.I)
+                or segment and title.lower().endswith(".webm")
+            )
             archive = (
                 manual
                 and v["kind"] == "archive"
@@ -177,7 +180,9 @@ def _legacy_versions(
 ):
     d = verified_probe(x, url, d)
     if verified:
-        options = verified_videos(d, x["proof"][ref(url)], quality, group, episodes, manual)
+        options = verified_videos(
+            d, x["proof"][ref(url)], quality, group, episodes, manual, segment=x.get("segment")
+        )
     elif film_choice:
         options = {}
         for folder, v in film_choice(x, d, all_versions=True):
@@ -223,10 +228,53 @@ def _merge_audit(options, probe, proof, quality, group):
     return exact
 
 
+def segment_sources(x):
+    """Resolve only proven files, using episode numbers local to the selected part."""
+    total, coverage = x.get("ep"), x.get("coverage")
+    if (
+        x.get("segment") is not True
+        or x.get("infoOnly")
+        or x.get("movie")
+        or type(total) is not int
+        or not 1 <= total <= 3000
+        or not isinstance(coverage, (list, tuple))
+        or not coverage
+        or not all(type(n) is int and 1 <= n <= total for n in coverage)
+    ):
+        return {}
+    allowed = set(coverage)
+    base = {} if x.get("auditOnly") else audit_sources(dict(x, auditProof=x.get("proof")))
+    reviewed = audit_sources(x)
+    result = {}
+    for code in base.keys() | reviewed.keys():
+        files = {} if code in x.get("auditOnlyCodes", ()) else base.get(code, {}).copy()
+        files.update(reviewed.get(code, {}))
+        bound = {fp: ep for fp, ep in files.items() if ep in allowed}
+        if bound:
+            result[code] = bound
+    return result
+
+
+def segment_permits(x, episode=None):
+    if not x.get("segment"):
+        return True
+    bound = segment_sources(x)
+    if episode is None:
+        return bool(bound)
+    return type(episode) is int and any(episode in files.values() for files in bound.values())
+
+
 def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None, run=""):
+    segment = bool(x.get("segment"))
+    if segment:
+        bound = segment_sources(x)
+        if not bound:
+            return {}, []
+        # Merge before selection so two sources of evidence cannot select one file twice.
+        x = dict(x, proof=bound, auditProof={}, auditOnlyCodes=[], auditOnly=False)
     manual = x.get("manualConfirmed") is True
-    verified = manual or x.get("verifiedExtra") is True
-    episodes = x.get("manualEpisodes", []) if manual else (1,)
+    verified = segment or manual or x.get("verifiedExtra") is True
+    episodes = x["coverage"] if segment else x.get("manualEpisodes", []) if manual else (1,)
     audit = audit_sources(x)
     exclusive = x.get("auditOnly") is True
     restricted = set(x.get("auditOnlyCodes", x.get("auditProof") or {}))
@@ -269,7 +317,7 @@ def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None, ru
                         d,
                         verified,
                         episodes,
-                        manual,
+                        manual or segment,
                         film_choice,
                         extra,
                         quality,
@@ -285,6 +333,11 @@ def pool_for(x, quality="auto", group="", pin="", ttl=2700, film_choice=None, ru
                 return {}, "mismatch"
             for no, rows in options.items():
                 for v in rows:
+                    if segment:
+                        # A source labelled 13 may be episode 1 here. Subtitles follow the file.
+                        v["logical"] = no
+                        v["number"] = epnum(v["name"]) or 0
+                        v["label"] = v["folderPath"].rsplit("/", 1)[-1] or v["name"]
                     v.update(
                         link=url,
                         season=x["season"],
@@ -331,10 +384,10 @@ def profile(k, x, l, quality="auto", group="", pin="", ttl=2700, film_choice=Non
     pool, report = pool_for(x, quality, group, pin, ttl, film_choice)
     top = {n: rows[0] for n, rows in pool.items()}
     have = {a[0] for a in l.get("episodes", [])} | set(l.get("disk", []))
-    if isolated(x):
-        _, name, sn, _, path = layout(x, l)
+    if isolated(x) or (x.get("segment") and top):
+        _, name, sn, offset, path = layout(x, l)
         if sn is not None:
-            have.update(disk(path, sn))
+            have.update(n - offset for n in disk(path, sn) if n - offset in top)
         elif on_disk(name, None):
             have.add(1)
     if film_choice and l:

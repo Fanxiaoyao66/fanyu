@@ -65,6 +65,8 @@ def private(idx, sel, sources, raw):
 
     import shelf_audit
     shelf_audit.private(idx, sources, urls, state, manual)
+    import shelf_segments
+    shelf_segments.apply(idx, a, manual, inventory, urls=urls, sources=sources)
 
 
 def public(d, a, sel, added):

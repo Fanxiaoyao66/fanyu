@@ -30,6 +30,8 @@ Keep `/data` private. Integration credentials are stored locally in plaintext. U
 
 ### OVAs, specials and films
 
+For split seasons, choose a single episode, a whole part or only its missing episodes. The detail page shows the corresponding TMDB range. Episode 1 of a second part starting at episode 14 is saved as `S02E14` for season 2. Fanyu checks the file and season boundaries before allowing a manual download. [Numbering and upgrade notes](SETUP.md#分篇下载与入库编号)
+
 Use **查看版本** to compare individual files for an episode or film. Automatic selection favors resolution first, including cropped 4K. Fanyu recognizes romanized release titles, HDR and Dolby Vision tags, and can match external subtitles within a release.
 
 Choose **测速** to sample one version on the NAS. Quark may save a copy to your account. Fanyu removes local test data and caches the result for ten minutes. Speed never changes the quality ranking. After 30 seconds below 5 MB/s, Fanyu shows a warning. Switching requires confirmation and restarts only that file. From the download list, cancel a single episode or the remaining batch and keep completed files.

@@ -41,6 +41,13 @@ for p in ("/", "/settings", "/console.js", "/theme.css", "/mode.js", "/catalog.j
 # Check that both the starter identity fix and the optional batch tool ship in the image.
 import shelf_audit_import as batch
 from shelf_seasons import local_numbers
+from shelf_segments import refresh, span
+
+assert span(dict(ids=[None, None, None, "tv/111/season/2/episode/14"], ep=13)) == ("111", 2, 14, 26)
+assert refresh() is False
+assert "data-score-band" in Path("/app/server/app.js").read_text()
+assert "data-score-band" in Path("/app/server/theme.css").read_text()
+assert "tip.dataset.reviewTab" not in Path("/app/server/app.js").read_text()
 
 starter = {str(x["id"]): x for x in batch.page()["items"]}
 for k, (_, aid, mid) in batch.FIXES.items():

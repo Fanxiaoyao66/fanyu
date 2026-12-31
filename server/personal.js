@@ -16,10 +16,11 @@ window.createShelfTools=function({refreshDiscovery,$,esc,art,icon,byid,items,ren
  const output={version_missing:'指定版本已失效，请重新预览',switching:'正在切换片源',current:'已是最新',nosource:'片源暂缺',partial:'部分完成',probing:'正在核对片源',saving:'夸克转存中',downloading:'正在下载',verifying:'校验文件中',extracting:'正在解压',subtitles:'正在匹配字幕',queued:'已排队',running:'正在处理',checking:'待核对入库',stored:'已下载至 NAS',owned:'已在 NAS 上',library:'已入库',expired:'分享失效或不可用',ambiguous:'未确认目标版本',conflict:'请重新核对片源和目录',movie_conflict:'目标目录已有视频',unsafe_directory:'目标目录异常',source_changed:'片源或保存位置已变，请重新预览',unavailable:'暂时无法同步',unconfirmed:'未确认下载成功',space:'NAS 可用空间不足',failed:'下载失败',cancelled:'已取消',denied:'资源校验失败',following:'夸克追更中'}
  const pending=j=>['queued','running','checking','following','owned','stored'].includes(j?.stage)
  // A platform movie ID can describe a multi-part special. Use the verified format.
- const catalogMovie=x=>x?.fmt==='MOVIE'||(!x?.auditOnly&&!!x?.ids?.[3]?.startsWith('movie/'))
+ const limited=x=>x?.segment||x?.auditOnly
+ const catalogMovie=x=>!x?.segment&&(x?.fmt==='MOVIE'||(!x?.auditOnly&&!!x?.ids?.[3]?.startsWith('movie/')))
  function item(id){
   const l=state?.library[id],x=byid.get(+id)
-  return l&&x?.auditOnly&&!!l.movie!==catalogMovie(x)?{...l,movie:catalogMovie(x)}:l
+  return l&&limited(x)&&!!l.movie!==catalogMovie(x)?{...l,movie:catalogMovie(x)}:l
  }
  const manual=id=>!!state?.manual[id],seen=id=>!!(manual(id)||item(id)?.done)
  function match(x,mode){
@@ -28,15 +29,38 @@ window.createShelfTools=function({refreshDiscovery,$,esc,art,icon,byid,items,ren
   return {seen:seen(id),unseen:!seen(id),start:!seen(id)&&v?.start,own:!!v,missing:!v,gaps:!!v?.missing?.length,manual:manual(id),jobs:!!state.jobs[id]}[mode]
  }
  const watch=window.fanyuPlayer?.({$,esc,art,byid,remote,toWatch,leaveWatch,onResolve,access:()=>key,linked:()=>!!state&&!!key,toast,resync:force=>{if(force&&key)request('playbackChanged',{}).catch(()=>{});else if(key)run('status')}})
+ // The UI and all download requests use part-local numbers. Only labels show TMDB numbers.
+ const partRange=x=>x?.segment&&[x.seasonNo,x.partStart,x.ep].every(n=>Number.isInteger(n)&&n>0)&&x.ep<=3000
+ const pad=n=>String(n).padStart(2,'0')
+ const partCode=(x,n)=>partRange(x)&&n>=1&&n<=x.ep?'S'+pad(x.seasonNo)+'E'+pad(x.partStart+n-1):''
+ function partMap(x,compact=false){
+  if(!partRange(x)||x.infoOnly)return ''
+  const local=x.ep===1?'01':'01–'+pad(x.ep)
+  const tmdb=partCode(x,1)+(x.ep===1?'':'–'+partCode(x,x.ep))
+  const policy=compact||!x.coverage?.length?'':'<span>仅手动下载已匹配的分集，不自动追更或补源</span>'
+  return '<small class="partMap"><b>本篇 '+local+' → '+tmdb+'</b>'+policy+'</small>'
+ }
+ function sourceBlock(x){
+  if(x?.segment){
+   if(x.infoOnly||!partRange(x))return state?.blocked?.[x.id]||'分篇集号待核对，暂不能下载'
+   if(!x.coverage?.some(n=>allowedEpisode(x,n)))return '本篇暂无已匹配的片源'
+  }
+  if(x?.infoOnly)return x.manualUnavailable?'手动收录的片源已不可用，暂停下载':'片源待核对，暂不能下载'
+  return ''
+ }
  function allowedEpisode(x,n){
-  return !x?.auditOnly||!!x.coverage?.includes(n)
+  if(x?.infoOnly)return false
+  if(x?.segment&&(!partRange(x)||!Number.isInteger(n)||n<1||n>x.ep))return false
+  return !limited(x)||!!x.coverage?.includes(n)
  }
  function request(action,body){
   const x=byid.get(Number(body?.id))
-  if((x?.audit||x?.auditOnly)&&['download','repair','episode'].includes(action))body={...body,auto:false}
-  if(x?.auditOnly){
+  if((x?.audit||limited(x))&&['download','repair','episode'].includes(action))body={...body,auto:false}
+  if(limited(x)||x?.infoOnly){
    if(['waitStart','waitResume','waitAuto','sourceAdd'].includes(action))throw Error('仅支持手动下载已核对的片源')
-   if(['download','repair','episode','versions','speedTest','switchVersion'].includes(action)){
+   if(['download','repair','episode','versions','speedTest','switchVersion','preview'].includes(action)){
+    const reason=sourceBlock(x)
+    if(reason)throw Error(reason)
     if(!x.coverage?.length||body.ep!=null&&!allowedEpisode(x,Number(body.ep)))throw Error('尚未核对到该集的片源')
    }
   }
@@ -618,6 +642,7 @@ window.createShelfTools=function({refreshDiscovery,$,esc,art,icon,byid,items,ren
    id=String(id)
    const x=byid.get(+id)
    if(!x||!key||!state)return
+   if(sourceBlock(x))return toast(sourceBlock(x))
    const movie=catalogMovie(x)
    const wasActive=forTask||jobActive(state.jobs[id])
    const prior=selected?transferState(id,selected):null
@@ -648,7 +673,7 @@ window.createShelfTools=function({refreshDiscovery,$,esc,art,icon,byid,items,ren
     const lib=item(id),j=state.jobs[id]
     const used=new Set([...(lib?.disk||[]),...(lib?.episodes||[]).map(v=>v[0]),...(['stored','partial','running'].includes(j?.stage)?j?.progress?.done||[]:[])])
     const episodes=[...new Set(p.available||[])].filter(ep=>allowedEpisode(x,ep)&&!used.has(ep)&&(!movie||ep===1)).sort((a,b)=>a-b)
-    if(!episodes.length)throw Error(p.available?.length?'已匹配的版本均已入库。':'暂时没有可用的版本。')
+    if(!episodes.length)throw Error(p.available?.some(ep=>allowedEpisode(x,ep))?'已匹配的版本均已入库。':'暂时没有可用的版本。')
     if(forTask&&selected&&!episodes.includes(selected))throw Error('当前集号已不在片源列表中，请返回任务查看最新状态。')
     const current=j?.progress?.transfers?.find(t=>episodes.includes(t.ep))
     const ep=episodes.includes(selected)?selected:current?.ep||episodes[0]
@@ -659,7 +684,7 @@ window.createShelfTools=function({refreshDiscovery,$,esc,art,icon,byid,items,ren
     if(!result){dialog.close();return}
     const items=(result.items||[]).filter(r=>r.versionId)
     if(!items.length)throw Error('本集未找到可选版本，请重新核对片源。')
-    const chooser=movie?'':'<label class="mdPick">选择集号<select id="mdEpisode">'+episodes.map(v=>'<option value="'+v+'" '+(ep===v?'selected':'')+'>第 '+v+' 集'+(p.alternatives?.[v]?' · '+p.alternatives[v]+' 个版本':'')+'</option>').join('')+'</select></label>'
+    const chooser=movie?'':'<label class="mdPick">选择集号<select id="mdEpisode">'+episodes.map(v=>'<option value="'+v+'" '+(ep===v?'selected':'')+'>第 '+v+' 集'+(x.segment?' · '+partCode(x,v):'')+(p.alternatives?.[v]?' · '+p.alternatives[v]+' 个版本':'')+'</option>').join('')+'</select></label>'
     const cards=items.map((v,i)=>{
      const sub=v.external?['外挂字幕',(v.subtitle||'').replace(/^外挂(字幕)?/,'')].filter(Boolean).join(' · '):v.subtitle
      const flags=[v.resolution,v.hdr,v.sourceType,v.codec,v.bitrate,v.audio].filter(Boolean).join(' · ')
@@ -862,6 +887,7 @@ const editing=new Set(),drafts=new Map()
   const stage=w.paused?'已暂停':waitLabel[w.status]||'等待补源'
   const act=(a,t)=>'<button class="textbtn" data-wait="'+a+'" data-id="'+id+'">'+t+'</button>'
   const x=byid.get(+id)
+  if(x?.segment||x?.infoOnly)return '<div class="waitBar"><b>原有等待任务</b>'+act('waitStop','取消等待')+'</div>'
   if(x?.auditOnly||x?.audit)return '<div class="waitBar"><b>已核对片源</b><small>仅支持手动下载，不再自动补源。</small>'+(!x.auditOnly?act('waitStop','取消等待'):'')+'</div>'
   const next=w.paused?'':w.next>state.now?' · 约 '+Math.ceil((w.next-state.now)/60)+' 分钟后检查':' · 即将检查'
   return '<div class="waitBar"><div><b>'+esc(stage)+'</b> <span>第 '+esc(short(w.episodes))+' 集</span></div><small>'+(w.auto?'有源自动补齐':'只检查，不下载')+next+'</small><div class="srcActions">'+act('waitAuto',w.auto?'改为只检查':'开启自动补齐')+act(w.paused?'waitResume':'waitPause',w.paused?'恢复检查':'暂停检查')+act('waitStop','取消等待')+'</div></div>'
@@ -885,7 +911,7 @@ const editing=new Set(),drafts=new Map()
    if(arc.length)html+='<small>压缩包只经 7-Zip 提取并校验视频，不运行 EXE。校验失败后可手动选择其他版本。</small>'
    if(p.releases?.length)html+='<small class="releaseNames">'+esc(p.releases.join(' / '))+'</small>'
   }
-  if(x.auditOnly||x.verifiedExtra||x.manualConfirmed)return p?.available?html+'</div>':''
+  if(limited(x)||x.verifiedExtra||x.manualConfirmed)return p?.available?html+'</div>':''
   if(!busy||extra.length||report.length){
    const expanded=editing.has(id)
    html+='<div class="srcActions">'+(!busy?'<button class="textbtn" data-edit-source="'+id+'" aria-expanded="'+expanded+'">'+(expanded?'收起添加框':'＋ 添加备用片源')+'</button>':'')
@@ -921,15 +947,15 @@ const editing=new Set(),drafts=new Map()
  }
 
  function episodes(x,l,p,j,ok){
-  if(catalogMovie(x)||!x.auditOnly&&(l?.movie||x.verifiedExtra&&!l?.episodes?.length))return ''
+  if(catalogMovie(x)||!limited(x)&&(l?.movie||x.verifiedExtra&&!l?.episodes?.length))return ''
   const confirmed=x.manualConfirmed?new Set(x.manualEpisodes||[]):null
-  const audited=x.auditOnly?new Set(x.coverage||[]):null
+  const audited=limited(x)?new Set((x.coverage||[]).filter(n=>allowedEpisode(x,n))):null
   const map=new Map((l?.episodes||[]).map(r=>[r[0],r])),nas=new Set(l?.disk||[]),gaps=new Set((l?.missing||[]).filter(n=>!confirmed||confirmed.has(n))),avail=new Set(p?.available||[])
   const v=j?.progress||{},sending=new Set(j?.stage==='running'?v.active:[])
   const units=new Map((v.items||[]).map(a=>[a.ep,a]))
   const reserved=new Set([...(v.queued||[]),...(j?.stage==='queued'&&!v.items&&j.ep?[j.ep]:[])])
   for(let n of v.done||[])if(['stored','partial','running','checking','cancelled'].includes(j?.stage))nas.add(n)
-  const count=Math.min(3000,Math.max(l?.planned||x.ep||0,0,...(confirmed||[]),...map.keys(),...nas,...avail,...units.keys(),...(audited||[])))
+  const count=x.segment?Math.min(x.ep||0,3000):Math.min(3000,Math.max(l?.planned||x.ep||0,0,...(confirmed||[]),...map.keys(),...nas,...avail,...units.keys(),...(audited||[])))
   if(!count)return ''
   let html='',failed=new Set([...(v.failed||[]),...(v.absent||[])])
   const review=!!l?.mixed,packed=new Set(p?.archiveEpisodes||[]),wait=state.waiting?.[x.id],expired=p?.sourceState==='expired'||(!p&&j?.stage==='expired')
@@ -947,7 +973,8 @@ const editing=new Set(),drafts=new Map()
     label=u?.phase==='verifying'?'校验中':u?.phase==='saving'?'转存中':u?.total&&u.bytes?'↓ '+Math.min(99,Math.floor(100*u.bytes/u.total))+'%':u?.phase==='probing'?'核对中':'下载中'
     cls='loading'
    }
-   else if(audited&&!audited.has(n)){cls='expired';label='未核对'}
+   else if(x.segment&&(x.infoOnly||!partRange(x))){label='待核对'}
+   else if(audited&&!audited.has(n)){cls='expired';label=x.segment?'未匹配':'未核对'}
    else if(x.manualUnavailable||confirmed&&x.coverage&&!x.coverage.includes(n)){cls='expired';label='缺源'}
    else if(review){label='待核对'}
    else if(audited&&!p?.available){label='有片源';cls='direct';play=ok}
@@ -969,18 +996,19 @@ const editing=new Set(),drafts=new Map()
    }
    else if(x.st==='FINISHED'){label='未入库';play=ok}
    else label=x.st==='LOCAL'?'未收录':'待更新'
-   const detail=['第 '+n+' 集',label,!e&&p?.externalEpisodes?.includes(n)?'匹配外挂字幕':'',cls==='packed'?'压缩包待验证':'',!e&&p?.alternatives?.[n]?p.alternatives[n]+' 个候选':'',e&&e[1]!==n?'文件 E'+e[1]:'',e?.[4],play?'点击下载本集':''].filter(Boolean).join(' · ')
+   const detail=['第 '+n+' 集',partCode(x,n),label,!e&&p?.externalEpisodes?.includes(n)?'匹配外挂字幕':'',cls==='packed'?'压缩包待验证':'',!e&&p?.alternatives?.[n]?p.alternatives[n]+' 个候选':'',e&&!x.segment&&e[1]!==n?'文件 E'+e[1]:'',e?.[4],play?'点击下载本集':''].filter(Boolean).join(' · ')
    html+='<button class="epCell '+cls+'" title="'+esc(detail)+'" aria-label="'+esc(detail)+'" ' + (e&&watch?'data-view="'+x.id+'" data-ve="'+n+'"':play?'data-episode="'+n+'" data-id="'+x.id+'"':'disabled')+'><b>'+(e&&watch?watch.svg('play'):'')+String(n).padStart(2,'0')+'</b><span>'+label+'</span></button>'
   }
-  const hint=audited?'有片源 '+audited.size+(x.ep?' / '+x.ep:'')+' 集':confirmed?'手动收录 '+confirmed.size+' 集':review?'两套集号混用，已暂停自动补集':gaps.size?'缺 '+gaps.size+' 集 · '+short([...gaps]):l&&x.st==='FINISHED'&&map.size>=count?'本季已齐':x.st==='RELEASING'?'连载中 · 未更新集不计缺集':''
-  return '<section class="epSheet"><div class="dlHeader"><span class="epHeading"><b>'+(map.size&&watch?'选集播放 · 分集入库':'分集入库')+'</b>'+mediaDesk.control(x.id)+'</span><small>'+esc(hint)+'</small></div><div class="epGrid">'+html+'</div>'+(ok&&audited?'<small>点击有片源的分集即可下载。未核对的分集暂不可选。</small>':ok?'<small>带播放图标的分集可直接观看。点选缺集会提交下载，同时下载 2 集。</small>':'')+'</section>'
+  const unmatched=x.segment&&!x.infoOnly&&partRange(x)?Array.from({length:count},(_,i)=>i+1).filter(n=>!audited.has(n)):[]
+  const hint=x.segment?(review?'两套集号混用，需核对':x.infoOnly||!partRange(x)?'':'已匹配 '+audited.size+' / '+count+' 集'):audited?'有片源 '+audited.size+(x.ep?' / '+x.ep:'')+' 集':confirmed?'手动收录 '+confirmed.size+' 集':review?'两套集号混用，已暂停自动补集':gaps.size?'缺 '+gaps.size+' 集 · '+short([...gaps]):l&&x.st==='FINISHED'&&map.size>=count?'本季已齐':x.st==='RELEASING'?'连载中 · 未更新集不计缺集':''
+  return '<section class="epSheet"><div class="dlHeader"><span class="epHeading"><b>'+(map.size&&watch?'选集播放 · 分集入库':'分集入库')+'</b>'+mediaDesk.control(x.id)+'</span><small>'+esc(hint)+'</small></div><div class="epGrid">'+html+'</div>'+(x.segment?(unmatched.length&&audited.size?'<small>第 '+short(unmatched)+' 集未匹配，暂不可下载。</small>':''):ok&&audited?'<small>点击有片源的分集即可下载。未核对的分集暂不可选。</small>':ok?'<small>带播放图标的分集可直接观看。点选缺集会提交下载，同时下载 2 集。</small>':'')+'</section>'
  }
  function actions(x){
-  if(!state)return '<button class="markBtn" data-account="connect">'+icon('library')+'连接个人片库，查看进度或下载</button>'
-  const id=x.id,l=item(id),job=state.jobs[id],reason=x.auditOnly&&!x.coverage?.length?'暂无已核对片源':x.manualUnavailable?'手动收录的片源已不可用，暂停下载':state.blocked[id],follow=state.following.includes(String(id)),pref=settings(id)
-  const film=catalogMovie(x)||!x.auditOnly&&(x.verifiedExtra||l?.movie)
+  if(!state)return '<button class="markBtn" data-account="connect">'+icon('library')+'连接个人片库，查看进度或下载</button>'+partMap(x)
+  const id=x.id,l=item(id),job=state.jobs[id],reason=sourceBlock(x)||(x.auditOnly&&!x.coverage?.length?'暂无已核对片源':x.manualUnavailable?'手动收录的片源已不可用，暂停下载':state.blocked[id]),follow=state.following.includes(String(id)),pref=settings(id)
+  const film=catalogMovie(x)||!limited(x)&&(x.verifiedExtra||l?.movie)
   const pv=state.preview?.[id],preview=pv?.loading||pv?.quality===pref.quality&&pv?.group===pref.group.trim()?pv:null
-  const p=x.auditOnly&&preview?.available?{...preview,available:preview.available.filter(n=>allowedEpisode(x,n))}:preview
+  const p=limited(x)&&preview?.available?{...preview,available:preview.available.filter(n=>allowedEpisode(x,n))}:preview
   const busy=['queued','running'].includes(job?.stage)
   const singles=job?.mode==='episode'&&!!job.progress?.items
   const local=destination(id)
@@ -988,22 +1016,22 @@ const editing=new Set(),drafts=new Map()
   const ready=previewable&&!local?.blocked
   const ok=ready&&!busy,selectable=ok||ready&&busy&&singles&&!stopping(id,job)
   const missing=(l?.missing||[]).filter(n=>(!x.manualConfirmed||x.manualEpisodes?.includes(n))&&!(['stored','partial'].includes(job?.stage)&&job?.progress?.done?.includes(n)))
-  let label=l?(film?'Jellyfin · '+(l.done?'已看过':l.start?'正在看':'已入库'):'Jellyfin · 已入库 '+l.total+' 集，已看 '+l.count+' 集'+(x.manualConfirmed?'，手动收录 '+x.manualEpisodes.length+' 集':l.planned?'，本季共 '+l.planned+' 集':'')):''
+  let label=l?(film?'Jellyfin · '+(l.done?'已看过':l.start?'正在看':'已入库'):'Jellyfin · 已入库 '+l.total+' 集，已看 '+l.count+' 集'+(x.manualConfirmed?'，手动收录 '+x.manualEpisodes.length+' 集':x.segment?'，本篇共 '+x.ep+' 集':l.planned?'，本季共 '+l.planned+' 集':'')):''
   if(reason&&(!l||!film||x.manualUnavailable))label+=(label?' · ':'')+reason
   if(follow)label+=' · 夸克追更中'
   if(manual(id))label+=' · 手动标记看过'
-  if(!label)label=state.error||(x.manualConfirmed?'仅下载已确认的文件':x.verifiedExtra?'仅下载当前'+x.kind+'，不含同系列其他作品':film?'':'点选即提交，可连续选择多集')
+  if(!label)label=state.error||(x.manualConfirmed?'仅下载已确认的文件':x.verifiedExtra?'仅下载当前'+x.kind+'，不含同系列其他作品':film||x.segment?'':'点选即提交，可连续选择多集')
   let button='',options=''
-  const available=p?.available||(x.manualConfirmed||x.auditOnly?x.coverage:null)
+  const available=p?.available||(x.segment?x.coverage?.filter(n=>allowedEpisode(x,n)):x.manualConfirmed||x.auditOnly?x.coverage:null)
   const fill=available?missing.filter(n=>available.includes(n)).length:missing.length
-  if(x.auditOnly){
+  if(limited(x)){
    const seen=new Set([...(l?.episodes||[]).map(r=>r[0]),...(l?.disk||[]),...(['stored','partial'].includes(job?.stage)?job.progress?.done||[]:[])])
    const can=(available||[]).filter(n=>!seen.has(n)&&(!film||n===1)&&(!l||missing.includes(n)))
    if(ok&&!l?.mixed&&can.length){
     const action=l?'repair':'download'
-    button='<button type="button" class="nasBtn" data-'+action+'="'+id+'">'+icon('download')+(film?'下载影片':(l?'补集':'下载')+' · '+can.length+' 集')+'</button>'
+    button='<button type="button" class="nasBtn" data-'+action+'="'+id+'">'+icon('download')+(film?'下载影片':(l?'补集':x.segment?(can.length===x.ep?'下载整篇':'下载已匹配'):'下载')+' · '+can.length+' 集')+'</button>'
    }
-   if(ok&&!can.length&&(!l||missing.length))label+=(label?' · ':'')+'暂无可下载的核对片源'
+   if(ok&&!can.length&&(!l||missing.length))label+=(label?' · ':'')+(x.segment?'当前没有可下载的新集数':'暂无可下载的核对片源')
   }
   else if(ok&&(x.audit||x.manualConfirmed)&&missing.length&&!fill)label+=' · 所选文件暂不可用'
   else if(ok&&missing.length&&!fill)button=state.waiting?.[id]?'<button class="markBtn" data-account="sources">查看等待列表</button>':'<button class="nasBtn" data-wait="waitStart" data-id="'+id+'" data-auto="yes">等源并自动补齐</button>'
@@ -1012,14 +1040,14 @@ const editing=new Set(),drafts=new Map()
   if(busy&&singles)button='<span class="markBtn singleActive">'+icon('download')+(stopping(id,job)?'正在取消':'已选 '+((job.progress.active?.length||0)+(job.progress.queued?.length||0))+' 集')+'</span>'
 
   if(!x.auditOnly&&job?.auto)button+='<button class="markBtn" data-unfollow="'+id+'">停止追更</button>'
-  if((selectable&&(button||x.auditOnly&&p?.available||!film&&x.st==='RELEASING'))||(previewable&&!busy&&local?.blocked)){
-   const followBox=!x.auditOnly&&!x.audit&&!busy&&!film&&x.st==='RELEASING'&&!follow&&!job?.auto&&!missing.length?'<label><input type="checkbox" data-pref="auto" '+(pref.auto?'checked':'')+'> 自动追更</label>':''
+  if((selectable&&(button||limited(x)&&p?.available||!film&&x.st==='RELEASING'))||(previewable&&!busy&&local?.blocked)){
+   const followBox=!limited(x)&&!x.audit&&!busy&&!film&&x.st==='RELEASING'&&!follow&&!job?.auto&&!missing.length?'<label><input type="checkbox" data-pref="auto" '+(pref.auto?'checked':'')+'> 自动追更</label>':''
    options='<div class="dlOpts"><select aria-label="画质偏好" data-pref="quality">'+[['auto','自动 · 画质优先'],['1080','1080p 优先'],['4k','4K 优先']].map(([a,b])=>'<option value="'+a+'" '+(pref.quality===a?'selected':'')+'>'+b+'</option>').join('')+'</select><input type="text" aria-label="偏好字幕组" data-pref="group" maxlength="32" placeholder="偏好字幕组（可选）" value="'+esc(pref.group)+'">'+followBox+'<button class="textbtn" data-preview="'+id+'" '+(p?.loading?'disabled':'')+'>'+(p?.loading?'正在核对片源…':'预览片源')+'</button><button type="button" class="textbtn mdVersionLink" data-versions="'+id+'">查看版本'+icon('right')+'</button></div>'
   }
   if(state.downloads&&!reason&&(!film||!l)&&(button||local?.blocked||!film||state.waiting?.[id]))options+=sources(x,p,film,busy,missing)
-  if(ok&&!x.audit&&!x.auditOnly&&!x.manualConfirmed&&!film&&missing.length&&(!p?.available||fill<missing.length)&&!state.waiting?.[id])options+='<small>提交补集后，缺源集数每 2 小时自动复查，有源时补齐。可在等待补源中暂停。</small>'
+  if(ok&&!x.audit&&!limited(x)&&!x.manualConfirmed&&!film&&missing.length&&(!p?.available||fill<missing.length)&&!state.waiting?.[id])options+='<small>提交补集后，缺源集数每 2 小时自动复查，有源时补齐。可在等待补源中暂停。</small>'
   if(p?.error)options+='<small>'+esc(p.error)+'</small>'
-  return '<div class="actionline">'+(watch?.startButton(id,l)||'')+markBtn(id)+button+(l?.movie?mediaDesk.control(id):'')+'<button class="queueLink textbtn" data-account="jobs">下载任务'+icon('right')+'</button></div>'+(label?'<small>'+esc(label)+'</small>':'')+(singles?'':progress(job,id))+options+episodes(x,l,p,job,selectable)+(singles?progress(job,id):'')
+  return '<div class="actionline">'+(watch?.startButton(id,l)||'')+markBtn(id)+button+(l?.movie?mediaDesk.control(id):'')+'<button class="queueLink textbtn" data-account="jobs">下载任务'+icon('right')+'</button></div>'+partMap(x)+(label?'<small>'+esc(label)+'</small>':'')+(singles?'':progress(job,id))+options+episodes(x,l,p,job,selectable)+(singles?progress(job,id):'')
  }
 
  function profile(x){cur=x;let el=$('personal')
@@ -1283,7 +1311,7 @@ const pageSize=36
    (progress>0&&progress<100?'<span class="myProgress"><i style="width:'+progress+'%"></i></span>':'')+'</span>'
   const details=x?'data-title="'+esc(k)+'"':button
   const labelBtn='<button class="myName" '+details+' title="'+title+'">'+title+'</button>'
-  const extra=x&&x.s!=null?'<strong>'+icon('star')+Number(x.s).toFixed(1)+'</strong>':''
+  const extra=x&&x.s!=null?'<strong data-score-band="'+x.scoreBand+'">'+icon('star')+Number(x.s).toFixed(1)+'</strong>':''
   const mark=l?.done&&!manual(k)?'<span class="myDone" title="Jellyfin 已看过">'+symbol('watched')+'</span>':'<button class="myMark" data-watch="'+esc(k)+'" aria-pressed="'+!!manual(k)+'" title="'+(manual(k)?'取消手动标记':'标记看过')+'" aria-label="'+(manual(k)?'取消手动标记':'标记看过')+' '+title+'">'+symbol('watched')+'</button>'
   return '<article class="myItem"><button class="myOpen" '+button+' title="'+cta+' · '+title+'" aria-label="'+cta+' '+title+'">'+artwork+'</button><div class="myText">'+labelBtn+'<span class="myMeta"><span>'+esc(text.join(' · '))+'</span>'+extra+'</span></div><div class="myItemActions">'+(eligible?'<button class="myRowPlay" '+button+'>'+watch.svg('play')+cta+'</button>':'')+mark+mediaDesk.control(k,true)+'</div></article>'
  }
@@ -1322,12 +1350,13 @@ const pageSize=36
    const l=item(k),j=state.jobs[k],title=esc(titleFor(k))
    const open=byid.has(Number(k))?'<button class="tLink" data-title="'+k+'">'+title+icon('right')+'</button>':'<b>'+title+'</b>'
    if(active==='sources')return '<div class="jobRow">'+open+waiting(k,state.waiting[k])+'</div>'
-   if(active==='gaps'&&byid.get(+k)?.auditOnly){
-    const count=l.missing.filter(n=>byid.get(+k).coverage?.includes(n)).length
+   const work=byid.get(+k)
+   if(active==='gaps'&&(limited(work)||work?.infoOnly)){
+    const count=l.missing.filter(n=>allowedEpisode(work,n)).length
     return '<div class="myrow"><div>'+open+'<small>缺 '+l.missing.length+' 集 · 其中 '+count+' 集有核对片源</small></div><button type="button" class="textbtn" data-title="'+k+'">查看分集'+icon('right')+'</button></div>'
    }
    if(active==='gaps')return '<div class="myrow"><div>'+open+'<small>缺第 '+short(l.missing)+' 集 · 已入库 '+l.total+' 集</small></div>'+(!state.downloads||state.blocked[k]||state.error||['queued','running'].includes(j?.stage)?'<small>'+esc(!state.downloads?'未启用下载':state.blocked[k]||state.error||output[j.stage])+'</small>':'<button class="nasBtn" data-repair="'+k+'">一键补齐 '+l.missing.length+' 集</button>')+'</div>'
-   return '<div class="jobRow"><div class="dlHeader">'+open+'<small>'+esc(new Date(j.time*1000).toLocaleDateString('zh-CN'))+'</small></div>'+progress(j,k)+'</div>'
+   return '<div class="jobRow"><div class="dlHeader">'+open+'<small>'+esc(new Date(j.time*1000).toLocaleDateString('zh-CN'))+'</small></div>'+partMap(work,true)+progress(j,k)+'</div>'
   }).join('')
   const c=state.cron,top=includeCron?'<div class="jobRow"><b>夸克追更 · '+esc(c.name)+' S'+c.season+'</b>'+progress({stage:'running',progress:{...c,stage:'downloading',active:[c.ep],goal:[c.ep]}})+'</div>':''
   const next=top+html||'<div class="myempty">'+symbol(active)+'<strong>'+(q?'没有匹配的作品':!state.jellyfin&&['own','films','start'].includes(active)?'连接 Jellyfin 后即可浏览和播放媒体库中的作品':jobs?'暂无下载任务':active==='gaps'?'没有需要补齐的剧集':active==='sources'?'暂无等待补源的作品':'暂无记录')+'</strong>'+(q?'<button class="textbtn" id="myClear">清空搜索</button>':!state.jellyfin&&window.FANYU_MANAGED&&['own','films','start'].includes(active)?'<a href="/settings" class="textbtn">配置 Jellyfin</a>':'')+'</div>'
@@ -1455,7 +1484,7 @@ function plan(rows){
  if(!state||state.error||!state.time)return []
  return rows.filter(v=>{
   const id=v.id,l=item(id)
-  return !v.auditOnly&&!v.verifiedExtra&&!v.manualConfirmed&&v.seasonNo&&v.st==='FINISHED'&&v.ep>0&&!v.infoOnly&&!state.blocked[id]&&!state.jobs[id]?.auto&&!pending(state.jobs[id])&&!state.following.includes(String(id))&&!state.waiting?.[id]&&(!l||l.missing?.length)&&!l?.mixed&&(!v.coverage||!l||l.missing.some(n=>v.coverage.includes(n)))
+  return !limited(v)&&!v.verifiedExtra&&!v.manualConfirmed&&v.seasonNo&&v.st==='FINISHED'&&v.ep>0&&!v.infoOnly&&!state.blocked[id]&&!state.jobs[id]?.auto&&!pending(state.jobs[id])&&!state.following.includes(String(id))&&!state.waiting?.[id]&&(!l||l.missing?.length)&&!l?.mixed&&(!v.coverage||!l||l.missing.some(n=>v.coverage.includes(n)))
  }).map(v=>({v,mode:item(v.id)?'repair':'download',n:item(v.id)?.missing?.length||v.ep}))
 }
 async function batch(rows){

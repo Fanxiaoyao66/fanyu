@@ -357,6 +357,11 @@ def _transfer(ctl, x, l, mode, specific, pref, m, film_choice, version):
     from shelf_cancel import Cancelled, check, requested, publishing
 
     run = m.v["run"]
+    if x.get("segment") and (
+        not segment_permits(x)
+        or mode == "episode" and (len(specific) != 1 or not segment_permits(x, specific[0]))
+    ):
+        return "denied"
     _, name, sn, off, path = layout(x, l)
     movie = sn is None
     if movie:
@@ -383,7 +388,19 @@ def _transfer(ctl, x, l, mode, specific, pref, m, film_choice, version):
             return "version_missing"
         # Keep the retry loop limited to this file; never fall through to another encode.
         pool = {number: exact}
-    goal = [1] if movie else wanted(x, l, pool, mode, specific)
+    if x.get("segment"):
+        # A library season can contain several parts. Never count its whole extent as this part.
+        local = {n - off for n in disk(path, sn)}
+        local.update(n[0] for n in l.get("episodes", []))
+        local.update(l.get("disk", []))
+        span = set(range(1, x["ep"] + 1))
+        if mode == "episode":
+            span.intersection_update(specific)
+        elif x.get("st") != "FINISHED":
+            span.intersection_update(x["coverage"])
+        goal = sorted(span - local)
+    else:
+        goal = [1] if movie else wanted(x, l, pool, mode, specific)
     state, absent, total = mark_candidates(m, pool, report, goal)
     todo = [n for n in goal if n in pool]
     if not goal:
@@ -478,7 +495,7 @@ def _transfer(ctl, x, l, mode, specific, pref, m, film_choice, version):
                         src,
                         v,
                         get_pws(v),
-                        manual=isolated(x) or v.get("audited") is True,
+                        manual=isolated(x) or x.get("segment") is True or v.get("audited") is True,
                         run=run,
                     )
                 except Cancelled:
@@ -662,6 +679,8 @@ def execute(ctl, a, film_choice):
     x = catalog().get(k)
     if not x:
         return "denied"
+    if x.get("segment") and not segment_permits(x):
+        return "denied"
     link, name, season = target(x)
     if flags.get("link") != link or flags.get("season") != (
         str(season) if season is not None else None
@@ -692,6 +711,8 @@ def execute(ctl, a, film_choice):
     ):
         return "denied"
     if mode == "episode" and isolated(x) and ep not in selected_episodes(x):
+        return "denied"
+    if x.get("segment") and mode in ("episode", "speed") and not segment_permits(x, ep):
         return "denied"
     if season is None and mode not in ("speed", "preview", "download"):
         return "denied"

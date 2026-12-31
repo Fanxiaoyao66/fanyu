@@ -314,6 +314,7 @@ class State(SourceWatches):
                                 n - off
                                 for n in disk(p, sn)
                                 if n > off
+                                and (not x.get("segment") or n-off<=x["ep"])
                                 and (
                                     n - off in (x["auditEpisodes"] if x.get("auditOnly") else x["manualEpisodes"])
                                     if x.get("manualConfirmed") or x.get("auditOnly")
@@ -438,6 +439,14 @@ class State(SourceWatches):
             raise Reject(self.info["blocked"][k])
         x = self.idx[k]
         l = self.info["library"].get(k, {})
+        if x.get("segment"):
+            if automatic or source_retry or req.get("auto") or req.get("seriesOnly"):
+                raise Reject("分篇请单独手动选择下载")
+            covered = set(x.get("coverage", []))
+            if x.get("infoOnly") or not covered or (mode == "episode" and req.get("ep") not in covered):
+                raise Reject("该集暂无已核对片源")
+            if mode == "repair" and not covered.intersection(l.get("missing", [])):
+                raise Reject("缺集暂无已核对片源")
         if x.get("auditOnly") and (not x.get("auditEpisodes") or
             mode == "episode" and req.get("ep") not in x["auditEpisodes"]):
             raise Reject("该文件没有有效的核对记录，请刷新片源")
@@ -508,6 +517,8 @@ class State(SourceWatches):
             and x["st"] == "RELEASING"
             and k not in self.info["following"]
         )
+        if x.get("segment"):
+            follow = False
         if req.get("seriesOnly") is True and (follow or k in self.current.get("waiting", {})):
             raise Reject("该条目已有追更或等待任务")
         meta = dict(

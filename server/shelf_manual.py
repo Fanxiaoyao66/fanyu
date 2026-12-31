@@ -369,6 +369,8 @@ def project(page, a, records=None, inv=None, audit_db=None):
             if str(r["id"]) in index:
                 raise Reject("手动作品编号冲突，请检查目录")
             page["items"].append(work(r, index.get(r["owner"], {}), inv))
+    import shelf_segments
+    shelf_segments.apply({str(x["id"]):x for x in page["items"]},a,records,inv,audit_db=audit_db)
     counts = Counter(x["seriesKey"] for x in page["items"] if x.get("seriesKey"))
     disc.update(
         review=review,
